@@ -60,6 +60,31 @@ export class Translator {
   constructor(private readonly deps: TranslatorDeps) {}
 
   /**
+   * Build the dialogue prompt cache ahead of time (the web app calls this on load and when the
+   * camera starts), so the first real translation does not pay the ~2-3s it takes to create.
+   * Never throws: a failed warm-up just means the first request builds the cache itself.
+   */
+  async warmup(): Promise<{ cached: boolean }> {
+    const { llm, profile, budget } = this.deps;
+    const prompts = buildSystemPrompts(profile, { nameStyle: this.deps.defaultNameStyle, mode: "dialogue" });
+    if (!prompts.cacheable || !llm.warm) return { cached: false };
+    if (!budget.checkBudgetOnly().ok) return { cached: false };
+    try {
+      const r = await llm.warm({
+        systemInstruction: prompts.system,
+        fallbackSystemInstruction: prompts.fallback,
+        cacheSystemInstruction: true,
+        userPrompt: "",
+      });
+      // Writing a cache is billed like normal input, once, so the spend counter must see it.
+      if (r.writeTokens) budget.record({ inputTokens: 0, outputTokens: 0, cacheWriteTokens: r.writeTokens });
+      return { cached: r.cached };
+    } catch {
+      return { cached: false };
+    }
+  }
+
+  /**
    * Streams parsed partial results. Pre-flight failures (bad request, rate limit,
    * budget) throw before anything is yielded or sent to the model.
    */

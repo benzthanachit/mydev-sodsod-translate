@@ -103,6 +103,38 @@ describe("isCacheMissError", () => {
   });
 });
 
+describe("GeminiLlm.warm", () => {
+  it("builds the cache ahead of time so the next request does not pay for it", async () => {
+    const { llm, createCalls, generateCalls } = makeLlm({ cachedTokens: 4600 });
+    expect(await llm.warm!(cacheable())).toEqual({ cached: true, writeTokens: 4675 });
+    expect(generateCalls).toHaveLength(0); // no paid generation just to warm up
+    const chunks = await collect(llm.stream(cacheable()));
+    expect(createCalls).toHaveLength(1);
+    expect(chunks[0]!.usage?.cacheWriteTokens).toBeUndefined();
+  });
+
+  it("writes nothing the second time", async () => {
+    const { llm, createCalls } = makeLlm();
+    await llm.warm!(cacheable());
+    const again = await llm.warm!(cacheable());
+    expect(again.cached).toBe(true);
+    expect(again.writeTokens).toBeUndefined();
+    expect(createCalls).toHaveLength(1);
+  });
+
+  it("says cached:false when caching is off, fails, or the request is not cacheable", async () => {
+    const off = makeLlm({ cache: { enabled: false, ttlSeconds: 1800 } });
+    expect((await off.llm.warm!(cacheable())).cached).toBe(false);
+
+    const failing = makeLlm({ createScript: [new Error("503 unavailable")] });
+    expect((await failing.llm.warm!(cacheable())).cached).toBe(false);
+
+    const plain = makeLlm();
+    expect((await plain.llm.warm!({ systemInstruction: "SYS", userPrompt: "x" })).cached).toBe(false);
+    expect(plain.createCalls).toHaveLength(0);
+  });
+});
+
 describe("GeminiLlm prompt caching", () => {
   it("does not touch the cache for requests that are not cacheable", async () => {
     const { llm, createCalls, generateCalls } = makeLlm();

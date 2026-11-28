@@ -22,10 +22,17 @@ const withReference: GameProfile = {
 
 function setup(
   script: Array<string | { usage: { inputTokens: number; outputTokens: number } }>,
-  opts: { dailyBudgetUsd?: number; minIntervalMs?: number; fail?: boolean; profile?: GameProfile } = {},
+  opts: {
+    dailyBudgetUsd?: number;
+    minIntervalMs?: number;
+    fail?: boolean;
+    profile?: GameProfile;
+    warm?: (req: LlmRequest) => Promise<{ cached: boolean; writeTokens?: number }>;
+  } = {},
 ) {
   const calls: LlmRequest[] = [];
   const llm: LlmClient = {
+    ...(opts.warm ? { warm: opts.warm } : {}),
     async *stream(req) {
       calls.push(req);
       if (opts.fail) throw new Error("boom");
@@ -55,6 +62,51 @@ async function collect(it: AsyncGenerator<TranslateUpdate>): Promise<TranslateUp
 }
 
 const FULL = ["SPEAKER: Impa\nEN: Hi.\n", "TH: สวัส", "ดี", { usage: { inputTokens: 1000, outputTokens: 50 } }];
+
+describe("Translator.warmup", () => {
+  it("asks the model client to build the cache for the dialogue prompt, and bills the write once", async () => {
+    const seen: LlmRequest[] = [];
+    const { translator, budget } = setup(FULL, {
+      profile: withReference,
+      warm: async (req) => {
+        seen.push(req);
+        return { cached: true, writeTokens: 4400 };
+      },
+    });
+    expect(await translator.warmup()).toEqual({ cached: true });
+    expect(seen[0]!.cacheSystemInstruction).toBe(true);
+    expect(seen[0]!.systemInstruction).toContain("Additional names");
+    expect(budget.snapshot().calls).toBe(1);
+    expect(budget.snapshot().spentUsd).toBeCloseTo((4400 * 0.3) / 1e6, 10);
+  });
+
+  it("does not bill anything when nothing was written", async () => {
+    const { translator, budget } = setup(FULL, { profile: withReference, warm: async () => ({ cached: true }) });
+    await translator.warmup();
+    expect(budget.snapshot().calls).toBe(0);
+  });
+
+  it("does nothing for a profile that has no cacheable prompt", async () => {
+    let called = false;
+    const { translator } = setup(FULL, { warm: async () => ((called = true), { cached: true }) });
+    expect(await translator.warmup()).toEqual({ cached: false });
+    expect(called).toBe(false);
+  });
+
+  it("reports cached:false when the client cannot warm up, or fails (never throws)", async () => {
+    const none = setup(FULL, { profile: withReference });
+    expect(await none.translator.warmup()).toEqual({ cached: false });
+    const boom = setup(FULL, { profile: withReference, warm: async () => Promise.reject(new Error("boom")) });
+    expect(await boom.translator.warmup()).toEqual({ cached: false });
+  });
+
+  it("skips the cache build when the daily budget is already spent", async () => {
+    let called = false;
+    const { translator } = setup(FULL, { profile: withReference, dailyBudgetUsd: 0, warm: async () => ((called = true), { cached: true }) });
+    expect(await translator.warmup()).toEqual({ cached: false });
+    expect(called).toBe(false);
+  });
+});
 
 describe("Translator.translate", () => {
   it("streams progressively and finishes with a done update", async () => {

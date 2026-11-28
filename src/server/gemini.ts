@@ -187,6 +187,14 @@ export class GeminiLlm implements LlmClient {
     };
   }
 
+  /** Build the cache now, so the first real request does not wait for it (it adds ~2-3s). */
+  async warm(req: LlmRequest): Promise<{ cached: boolean; writeTokens?: number }> {
+    if (!req.cacheSystemInstruction || !this.cache) return { cached: false };
+    const handle = await this.cache.get(this.opts.model, req.systemInstruction);
+    if (!handle) return { cached: false };
+    return handle.created && handle.tokens ? { cached: true, writeTokens: handle.tokens } : { cached: true };
+  }
+
   async *stream(req: LlmRequest, signal?: AbortSignal): AsyncIterable<LlmChunk> {
     const settings = requestSettings(req, {
       maxOutputTokens: this.opts.maxOutputTokens ?? 600,

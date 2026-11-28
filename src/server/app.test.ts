@@ -16,7 +16,9 @@ const done = (th: string): TranslateUpdate => ({
 });
 const partial = (th: string): TranslateUpdate => ({ en: "Hi.", th, noText: false, done: false });
 
-function setup(opts: { script?: Script; secret?: string; maxImageBytes?: number } = {}) {
+function setup(
+  opts: { script?: Script; secret?: string; maxImageBytes?: number; warmup?: () => Promise<{ cached: boolean }> } = {},
+) {
   const seen: TranslateRequest[] = [];
   const script: Script =
     opts.script ??
@@ -29,6 +31,7 @@ function setup(opts: { script?: Script; secret?: string; maxImageBytes?: number 
       seen.push(req);
       return script(req);
     },
+    ...(opts.warmup ? { warmup: opts.warmup } : {}),
   };
   const budget = new BudgetGuard({
     dailyBudgetUsd: 1,
@@ -237,6 +240,27 @@ describe("POST /api/translate", () => {
     const events = sseEvents(await res.text());
     const err = events.find((e) => e.event === "error");
     expect(err?.data).toMatchObject({ code: "upstream_error" });
+  });
+});
+
+describe("POST /api/warmup", () => {
+  it("asks the translator to warm up and reports whether the cache is ready", async () => {
+    const { app } = setup({ warmup: async () => ({ cached: true }) });
+    const res = await app.request("/api/warmup", { method: "POST" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ cached: true });
+  });
+
+  it("answers cached:false when the translator cannot warm up", async () => {
+    const { app } = setup();
+    const res = await app.request("/api/warmup", { method: "POST" });
+    expect(await res.json()).toEqual({ cached: false });
+  });
+
+  it("requires the shared secret", async () => {
+    const { app } = setup({ secret: "s", warmup: async () => ({ cached: true }) });
+    expect((await app.request("/api/warmup", { method: "POST" })).status).toBe(401);
+    expect((await app.request("/api/warmup", { method: "POST", headers: { "x-app-secret": "s" } })).status).toBe(200);
   });
 });
 

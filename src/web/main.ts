@@ -149,6 +149,15 @@ function addLog(u: ClientUpdate, m: Mode) {
   while (logEl.children.length > 100) logEl.lastElementChild?.remove();
 }
 
+/** Ask the server to build its prompt cache now, so the first translation is not the slow one. */
+async function warmUp() {
+  try {
+    await fetch("/api/warmup", { method: "POST", headers: secret ? { "x-app-secret": secret } : {} });
+  } catch {
+    /* offline or not signed in yet: the first translation will build the cache itself */
+  }
+}
+
 async function refreshUsage() {
   try {
     const res = await fetch("/api/usage", { headers: secret ? { "x-app-secret": secret } : {} });
@@ -323,6 +332,7 @@ async function startCamera() {
   }
   btnCamera.textContent = "ปิดกล้อง";
   btnNow.disabled = false;
+  void warmUp();
   detector.reset();
   timer = window.setInterval(analyze, ANALYSIS_INTERVAL_MS);
   setStatus("กล้องพร้อม: ปรับกรอบให้คลุมข้อความที่ต้องการแปล");
@@ -487,6 +497,7 @@ inSecret.addEventListener("change", () => {
   secret = inSecret.value.trim();
   store.set("sodsod.secret", secret);
   void refreshUsage();
+  void warmUp();
 });
 
 selName.value = nameStyle;
@@ -523,3 +534,4 @@ new ResizeObserver(sizeOverlay).observe(videoWrap);
 setMode(mode, true);
 sizeOverlay();
 void refreshUsage();
+if (secret) void warmUp();

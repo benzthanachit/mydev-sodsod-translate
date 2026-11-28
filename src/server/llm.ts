@@ -25,4 +25,9 @@ export interface LlmChunk {
 /** Minimal model interface, so the translator can be tested without the network. */
 export interface LlmClient {
   stream(req: LlmRequest, signal?: AbortSignal): AsyncIterable<LlmChunk>;
+  /**
+   * Get ready for requests like `req` without generating anything (e.g. build the prompt cache),
+   * so the first real request is not slower. `writeTokens` is what was newly written to a cache.
+   */
+  warm?(req: LlmRequest): Promise<{ cached: boolean; writeTokens?: number }>;
 }

@@ -10,7 +10,10 @@ import { TranslateError, type TranslateRequest, type TranslateUpdate } from "./t
 import type { NameStyle, TranslateMode } from "./types";
 
 export interface AppDeps {
-  translator: { translate(req: TranslateRequest, signal?: AbortSignal): AsyncIterable<TranslateUpdate> };
+  translator: {
+    translate(req: TranslateRequest, signal?: AbortSignal): AsyncIterable<TranslateUpdate>;
+    warmup?(): Promise<{ cached: boolean }>;
+  };
   budget: BudgetGuard;
   sessions: SessionStore;
   config: { appSecret?: string; maxImageBytes: number; geminiModel: string };
@@ -175,6 +178,8 @@ export function createApp(deps: AppDeps): Hono {
   });
 
   app.get("/api/usage", (c) => c.json({ ...budget.snapshot(), model: config.geminiModel }));
+
+  app.post("/api/warmup", async (c) => c.json(translator.warmup ? await translator.warmup() : { cached: false }));
 
   const { evaluator } = deps;
   if (evaluator) {
