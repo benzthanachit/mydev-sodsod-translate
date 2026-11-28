@@ -1,4 +1,11 @@
-import { GoogleGenAI, MediaResolution, ThinkingLevel, type Content, type ThinkingConfig } from "@google/genai";
+import {
+  GoogleGenAI,
+  MediaResolution,
+  ThinkingLevel,
+  type Content,
+  type HttpOptions,
+  type ThinkingConfig,
+} from "@google/genai";
 import type { AuthConfig, MediaResolutionName } from "./config";
 import type { LlmChunk, LlmClient, LlmRequest } from "./llm";
 import type { Usage } from "./types";
@@ -35,6 +42,18 @@ export function usageFrom(meta: UsageMetadataLike | undefined): Usage | undefine
   };
 }
 
+/**
+ * The SDK defaults to 5 attempts with exponential backoff up to 60s on 429/5xx, which turned a
+ * momentary Vertex "resource exhausted" into a 16-47s stall in testing. For a live subtitle it is
+ * better to retry once quickly and then fail: the next stable frame will simply try again.
+ */
+export function realtimeHttpOptions(): HttpOptions {
+  return {
+    timeout: 10_000,
+    retryOptions: { attempts: 2, initialDelay: 0.3, maxDelay: 1, httpStatusCodes: [408, 429, 500, 502, 503, 504] },
+  };
+}
+
 export function buildContents(req: LlmRequest): Content[] {
   const parts: NonNullable<Content["parts"]> = [];
   // Image first, then the instruction: the order Google recommends for vision prompts.
@@ -57,12 +76,17 @@ export class GeminiLlm implements LlmClient {
   constructor(private readonly opts: GeminiLlmOptions) {
     const { auth } = opts;
     if (auth.kind === "apiKey") {
-      this.ai = new GoogleGenAI({ apiKey: auth.apiKey });
+      this.ai = new GoogleGenAI({ apiKey: auth.apiKey, httpOptions: realtimeHttpOptions() });
     } else {
       if (!auth.project) {
         throw new Error("Vertex AI needs GOOGLE_CLOUD_PROJECT (or set GEMINI_API_KEY instead).");
       }
-      this.ai = new GoogleGenAI({ vertexai: true, project: auth.project, location: auth.location });
+      this.ai = new GoogleGenAI({
+        vertexai: true,
+        project: auth.project,
+        location: auth.location,
+        httpOptions: realtimeHttpOptions(),
+      });
     }
   }
 

@@ -1,6 +1,22 @@
 import { describe, it, expect } from "vitest";
 import { MediaResolution, ThinkingLevel } from "@google/genai";
-import { buildContents, mediaResolutionFor, thinkingConfigFor, usageFrom } from "./gemini";
+import { buildContents, mediaResolutionFor, realtimeHttpOptions, thinkingConfigFor, usageFrom } from "./gemini";
+
+describe("realtimeHttpOptions", () => {
+  it("fails fast instead of the SDK default of 5 retries with up to 60s backoff", () => {
+    const o = realtimeHttpOptions();
+    expect(o.retryOptions?.attempts).toBeLessThanOrEqual(2);
+    expect(o.retryOptions?.maxDelay).toBeLessThanOrEqual(1);
+    expect(o.timeout).toBeLessThanOrEqual(10_000);
+    expect(o.timeout).toBeGreaterThan(0);
+  });
+
+  it("still retries rate limits and transient server errors once", () => {
+    const o = realtimeHttpOptions();
+    expect(o.retryOptions?.attempts).toBe(2);
+    expect(o.retryOptions?.httpStatusCodes).toEqual(expect.arrayContaining([429, 503]));
+  });
+});
 
 describe("thinkingConfigFor", () => {
   it("disables thinking by budget on Gemini 2.5 models", () => {
