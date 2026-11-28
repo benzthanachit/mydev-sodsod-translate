@@ -18,5 +18,9 @@ export function splitSpeaker(raw: string): SplitText {
   if (candidate.length >= 2 && candidate.length <= 24 && NAME.test(candidate) && STARTS_A_SENTENCE.test(lines[1]!)) {
     return { speaker: candidate, text: lines.slice(1).join("\n") };
   }
+  // OCR sometimes lower-cases a name ("impa"). Take a lone short word that way only if the next line starts a new sentence.
+  if (/^[a-z][a-z'’-]{2,15}$/.test(candidate) && /^["“'‘(]?[A-Z]/.test(lines[1]!)) {
+    return { speaker: candidate[0]!.toUpperCase() + candidate.slice(1), text: lines.slice(1).join("\n") };
+  }
   return { text: lines.join("\n") };
 }

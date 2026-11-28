@@ -21,6 +21,16 @@ describe("splitSpeaker", () => {
     }
   });
 
+  it("accepts a name OCR read in lower case (it does that now and then) and capitalises it", () => {
+    expect(splitSpeaker("impa\nPlace the Sheikah Slate upon the pedestal.")).toEqual({ speaker: "Impa", text: "Place the Sheikah Slate upon the pedestal." });
+  });
+
+  it("does not do so for a lower-case line that is plainly part of the dialogue", () => {
+    expect(splitSpeaker("and then\nThe rest.").speaker).toBeUndefined();
+    expect(splitSpeaker("well, I\nThe rest.").speaker).toBeUndefined();
+    expect(splitSpeaker("impa\nand then it went on.").speaker).toBeUndefined();
+  });
+
   it("leaves a single line alone", () => {
     expect(splitSpeaker("Impa")).toEqual({ text: "Impa" });
     expect(splitSpeaker("Welcome, Link.")).toEqual({ text: "Welcome, Link." });
