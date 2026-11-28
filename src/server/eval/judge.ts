@@ -73,6 +73,16 @@ function toScores(v: unknown): Scores | undefined {
   return out as Scores;
 }
 
+export const LOCAL_LABEL = "โมเดลในเครื่อง";
+export const BASELINE_LABEL = "Gemini";
+
+/** The judge talks about "Translation A/B", but which is which was randomised: say who they are. */
+function relabelComment(comment: string, flip: boolean): string {
+  const a = flip ? BASELINE_LABEL : LOCAL_LABEL;
+  const b = flip ? LOCAL_LABEL : BASELINE_LABEL;
+  return comment.replace(/\bTranslation ([AB])\b/g, (_m, letter: string) => (letter === "A" ? a : b));
+}
+
 /** `flip` = the baseline was shown as A, so A belongs to the baseline and B to the candidate. */
 export function parseJudgeResult(raw: string, flip: boolean): JudgeResult | undefined {
   const start = raw.indexOf("{");
@@ -92,6 +102,6 @@ export function parseJudgeResult(raw: string, flip: boolean): JudgeResult | unde
   return {
     candidate: flip ? b : a,
     baseline: flip ? a : b,
-    comment: typeof o.comment === "string" ? o.comment : "",
+    comment: typeof o.comment === "string" ? relabelComment(o.comment, flip) : "",
   };
 }

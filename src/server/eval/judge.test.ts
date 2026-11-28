@@ -88,6 +88,24 @@ describe("parseJudgeResult", () => {
     expect(r?.candidate.accuracy).toBe(4);
   });
 
+  it("rewrites 'Translation A/B' in the comment into the real names (the order is random)", () => {
+    const raw = (c: string) =>
+      `{"A":{"accuracy":4,"fluency":4,"voice":3,"glossary":5},"B":{"accuracy":5,"fluency":5,"voice":4,"glossary":5},"comment":"${c}"}`;
+    const c = "Translation A keeps the formal voice, whereas Translation B is casual.";
+    expect(parseJudgeResult(raw(c), false)?.comment).toBe(
+      "โมเดลในเครื่อง keeps the formal voice, whereas Gemini is casual.",
+    );
+    expect(parseJudgeResult(raw(c), true)?.comment).toBe(
+      "Gemini keeps the formal voice, whereas โมเดลในเครื่อง is casual.",
+    );
+  });
+
+  it("leaves other uses of the letters A and B alone (button names)", () => {
+    const raw =
+      '{"A":{"accuracy":4,"fluency":4,"voice":3,"glossary":5},"B":{"accuracy":5,"fluency":5,"voice":4,"glossary":5},"comment":"Keeps the A button."}';
+    expect(parseJudgeResult(raw, false)?.comment).toBe("Keeps the A button.");
+  });
+
   it("treats a missing comment as empty", () => {
     const raw = '{"A":{"accuracy":3,"fluency":3,"voice":3,"glossary":3},"B":{"accuracy":3,"fluency":3,"voice":3,"glossary":3}}';
     expect(parseJudgeResult(raw, false)?.comment).toBe("");
