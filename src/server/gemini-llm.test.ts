@@ -103,6 +103,37 @@ describe("isCacheMissError", () => {
   });
 });
 
+describe("GeminiLlm background cache refresh", () => {
+  it("renews the cache before it expires without making any request wait, and reports the write", async () => {
+    let t = 1_000_000;
+    const written: number[] = [];
+    const f = fakeAi();
+    const llm = new GeminiLlm(
+      {
+        model: "gemini-test",
+        auth: { kind: "apiKey", apiKey: "x" },
+        mediaResolution: "medium",
+        cache: { enabled: true, ttlSeconds: 1800 },
+        onCacheWrite: (tokens) => written.push(tokens),
+      },
+      { ai: f.ai, now: () => t },
+    );
+
+    await collect(llm.stream(cacheable())); // builds cachedContents/1
+    t += 1_700_000; // 100s left: inside the refresh window
+
+    await collect(llm.stream(cacheable()));
+    await llm.settle();
+    expect(f.generateCalls[1].config.cachedContent).toBe("cachedContents/1"); // served by the old one
+    expect(f.createCalls).toHaveLength(2); // the replacement was built meanwhile
+    expect(written).toEqual([4675]); // and its cost reported for the spend counter
+
+    await collect(llm.stream(cacheable()));
+    expect(f.generateCalls[2].config.cachedContent).toBe("cachedContents/2");
+    expect(f.createCalls).toHaveLength(2);
+  });
+});
+
 describe("GeminiLlm.warm", () => {
   it("builds the cache ahead of time so the next request does not pay for it", async () => {
     const { llm, createCalls, generateCalls } = makeLlm({ cachedTokens: 4600 });

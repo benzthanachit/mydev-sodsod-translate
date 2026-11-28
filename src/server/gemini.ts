@@ -132,6 +132,8 @@ export interface GeminiLlmOptions {
   /** Hard cap on output so a runaway answer cannot burn money. */
   maxOutputTokens?: number;
   cache?: { enabled: boolean; ttlSeconds: number };
+  /** Called with the tokens written whenever a cache is renewed in the background (no request to bill). */
+  onCacheWrite?: (tokens: number) => void;
 }
 
 /** A tiny fixed opening, so the cached block is a valid conversation prefix. */
@@ -146,7 +148,7 @@ export class GeminiLlm implements LlmClient {
 
   constructor(
     private readonly opts: GeminiLlmOptions,
-    deps: { ai?: AiLike } = {},
+    deps: { ai?: AiLike; now?: () => number } = {},
   ) {
     this.ai = deps.ai ?? GeminiLlm.createAi(opts.auth);
     if (opts.cache?.enabled) {
@@ -154,9 +156,19 @@ export class GeminiLlm implements LlmClient {
       this.cache = new SystemPromptCache(this.cacheApi(), {
         ttlSeconds: ttl,
         refreshBeforeMs: Math.min(120_000, Math.floor(ttl * 200)), // 20% of the lifetime, at most 2 min
+        minServeMs: Math.min(10_000, Math.floor(ttl * 50)), // never hand out a cache with <10s (or <5%) left
         failureCooldownMs: 60_000,
+        now: deps.now,
+        onBackgroundCreate: (tokens) => {
+          if (tokens) opts.onCacheWrite?.(tokens);
+        },
       });
     }
+  }
+
+  /** Wait for any background cache renewal to finish (tests, orderly shutdown). */
+  async settle(): Promise<void> {
+    await this.cache?.whenIdle();
   }
 
   private static createAi(auth: AuthConfig): AiLike {

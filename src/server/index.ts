@@ -22,6 +22,13 @@ if (onCloudRun && !config.appSecret) {
 }
 if (!config.appSecret) console.warn("[warn] APP_SECRET is not set: API is open (fine for local dev only).");
 
+const budget = new BudgetGuard({
+  dailyBudgetUsd: config.dailyBudgetUsd,
+  minIntervalMs: config.minIntervalMs,
+  pricing: config.pricing,
+  utcOffsetMinutes: config.utcOffsetMinutes,
+});
+
 const llm: LlmClient = fake
   ? new FakeLlm()
   : new GeminiLlm({
@@ -29,14 +36,9 @@ const llm: LlmClient = fake
       auth: config.auth,
       mediaResolution: config.mediaResolution,
       cache: config.cache,
+      // A cache renewed in the background has no request to bill: count its write cost here.
+      onCacheWrite: (tokens) => budget.record({ inputTokens: 0, outputTokens: 0, cacheWriteTokens: tokens }),
     });
-
-const budget = new BudgetGuard({
-  dailyBudgetUsd: config.dailyBudgetUsd,
-  minIntervalMs: config.minIntervalMs,
-  pricing: config.pricing,
-  utcOffsetMinutes: config.utcOffsetMinutes,
-});
 const sessions = new SessionStore({ maxTurns: config.maxTurns, idleTtlMs: config.idleTtlMs });
 const translator = new Translator({
   llm,
