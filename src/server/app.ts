@@ -209,9 +209,10 @@ export function createApp(deps: AppDeps): Hono<Env> {
     app.post("/api/agent/register", async (c) => {
       if (!safeEqual(c.req.header("x-agent-token") ?? "", token)) return c.json({ error: "unauthorized" }, 401);
       try {
-        const body = (await readJson(c)) as { url?: unknown };
-        if (typeof body?.url !== "string") throw new Error("url is required.");
-        registry.register(body.url);
+        const body = (await readJson(c)) as { url?: unknown; urls?: unknown };
+        const list = Array.isArray(body?.urls) ? body.urls : typeof body?.url === "string" ? [body.url] : undefined;
+        if (!list || !list.every((u): u is string => typeof u === "string")) throw new Error("url or urls is required.");
+        registry.registerAll(list);
         return c.json({ ok: true });
       } catch (err) {
         return errorResponse(c, err instanceof HttpError ? err : new HttpError(400, "bad_request", err instanceof Error ? err.message : "Bad request."));
@@ -240,14 +241,15 @@ export function createApp(deps: AppDeps): Hono<Env> {
 
   app.get("/api/me", (c) => {
     const a = c.get("account");
-    const ocrUrl = a.owner ? deps.agent?.registry.current() : undefined;
+    const ocrUrls = a.owner ? (deps.agent?.registry.routes() ?? []) : [];
+    const ocrUrl = ocrUrls[0];
     return c.json({
       name: a.name,
       owner: a.owner,
       byoRequired: a.byoRequired,
       games,
       defaultGame,
-      ...(ocrUrl && deps.agent ? { ocr: { url: ocrUrl, token: deps.agent.ocrToken } } : {}),
+      ...(ocrUrl && deps.agent ? { ocr: { url: ocrUrl, urls: ocrUrls, token: deps.agent.ocrToken } } : {}),
     });
   });
 

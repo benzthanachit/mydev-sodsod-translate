@@ -39,6 +39,34 @@ describe("AgentRegistry", () => {
     expect(r.current()).toBeUndefined();
   });
 
+  it("keeps several routes to the same Mac, in the order given (fastest guess first)", () => {
+    const r = make(() => 0);
+    r.registerAll(["https://ocr.example.com:8443", "https://abc.trycloudflare.com"]);
+    expect(r.routes()).toEqual(["https://ocr.example.com:8443", "https://abc.trycloudflare.com"]);
+    expect(r.current()).toBe("https://ocr.example.com:8443");
+  });
+
+  it("refuses the whole list if one route is bad, and leaves what it knew untouched", () => {
+    const r = make(() => 0);
+    r.register("https://good.trycloudflare.com");
+    expect(() => r.registerAll(["https://ok.example.com", "http://bad.example.com"])).toThrow();
+    expect(r.routes()).toEqual(["https://good.trycloudflare.com"]);
+  });
+
+  it("limits how many routes it keeps and drops duplicates", () => {
+    const r = make(() => 0);
+    r.registerAll(["https://a.example.com", "https://a.example.com", "https://b.example.com", "https://c.example.com", "https://d.example.com"]);
+    expect(r.routes()).toEqual(["https://a.example.com", "https://b.example.com", "https://c.example.com"]);
+  });
+
+  it("has no routes when the agent has gone quiet", () => {
+    let t = 0;
+    const r = make(() => t);
+    r.registerAll(["https://a.example.com"]);
+    t = 200_000;
+    expect(r.routes()).toEqual([]);
+  });
+
   it("drops a trailing slash", () => {
     const r = make(() => 0);
     r.register("https://abc.trycloudflare.com/");

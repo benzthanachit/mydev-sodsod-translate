@@ -10,3 +10,6 @@ dist/
 
 # compiled Swift OCR helper (macOS)
 tools/ocr/bin/
+
+# Let's Encrypt certificate files for the home Wi-Fi OCR route
+.certs/

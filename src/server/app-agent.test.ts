@@ -37,11 +37,11 @@ function setup(opts: { agentToken?: string; ocrToken?: string } = {}) {
   return { app, registry, seen };
 }
 
-const register = (app: ReturnType<typeof createApp>, token: string | undefined, url: string) =>
+const register = (app: ReturnType<typeof createApp>, token: string | undefined, url: string | string[]) =>
   app.request("/api/agent/register", {
     method: "POST",
     headers: { "content-type": "application/json", ...(token ? { "x-agent-token": token } : {}) },
-    body: JSON.stringify({ url }),
+    body: JSON.stringify(Array.isArray(url) ? { urls: url } : { url }),
   });
 
 const me = async (app: ReturnType<typeof createApp>, secret: string) => (await app.request("/api/me", { headers: { "x-app-secret": secret } })).json();
@@ -70,7 +70,23 @@ describe("OCR agent registration", () => {
   it("tells the owner where the OCR agent is and the token for it", async () => {
     const { app } = setup();
     await register(app, "agent-token-123456", "https://abc.trycloudflare.com");
-    expect((await me(app, "owner-secret")).ocr).toEqual({ url: "https://abc.trycloudflare.com", token: "ocr-token-123456" });
+    expect((await me(app, "owner-secret")).ocr).toEqual({ url: "https://abc.trycloudflare.com", urls: ["https://abc.trycloudflare.com"], token: "ocr-token-123456" });
+  });
+
+  it("tells the owner every route when the agent reports several, with the first as the main one", async () => {
+    const { app } = setup();
+    await register(app, "agent-token-123456", ["https://ocr.example.com:8443", "https://abc.trycloudflare.com"]);
+    expect((await me(app, "owner-secret")).ocr).toEqual({
+      url: "https://ocr.example.com:8443",
+      urls: ["https://ocr.example.com:8443", "https://abc.trycloudflare.com"],
+      token: "ocr-token-123456",
+    });
+  });
+
+  it("rejects a list with a bad route", async () => {
+    const { app, registry } = setup();
+    expect((await register(app, "agent-token-123456", ["https://ok.example.com", "http://bad.example.com"])).status).toBe(400);
+    expect(registry.routes()).toEqual([]);
   });
 
   it("says nothing about OCR when no agent is online", async () => {

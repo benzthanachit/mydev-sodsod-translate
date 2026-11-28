@@ -67,3 +67,17 @@ export class AgentHealth {
     this.retryAt = 0;
   }
 }
+
+/** How long the agent at `url` takes to answer its health check; rejects if it does not answer in time. */
+export async function probeHealth(url: string, o: { timeoutMs?: number; fetchImpl?: typeof fetch } = {}): Promise<number> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), o.timeoutMs ?? 1500);
+  const started = performance.now();
+  try {
+    const res = await (o.fetchImpl ?? fetch)(`${url}/health`, { signal: ctl.signal, cache: "no-store" });
+    if (!res.ok) throw new OcrError(`health check answered ${res.status}`, res.status);
+    return performance.now() - started;
+  } finally {
+    clearTimeout(timer);
+  }
+}

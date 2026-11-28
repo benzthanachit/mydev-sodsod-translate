@@ -12,7 +12,8 @@ import { boxViewLayout } from "./view";
 import { formatVersion, isStale } from "./version";
 import { backLenses, lensConstraints, type Lens } from "./lens";
 import { SharpnessTracker, sharpness } from "./sharpness";
-import { AgentHealth, readViaAgent } from "./ocr-client";
+import { AgentHealth, probeHealth, readViaAgent } from "./ocr-client";
+import { pickFastest } from "./route-picker";
 import { isConfirmed, isGrowth, isSameBox, looksComplete } from "./ocr-text";
 import { Ema, ocrLeadStableMs } from "./ocr-lead";
 import { splitSpeaker } from "./speaker";
@@ -173,6 +174,8 @@ let torchOn = false;
 /** The owner's Mac, when it is online: it reads the text so only text needs to go to the model. */
 let ocrAgent: { url: string; token: string } | undefined;
 const agentHealth = new AgentHealth();
+/** Every way the Mac reported it can be reached (home Wi-Fi address, tunnel...); the quickest working one is used. */
+let ocrRoutes: string[] = [];
 /** How long a read on the Mac takes (including capture and the network), so it can be hidden inside the wait for stillness. */
 const ocrEma = new Ema(0.3);
 /** The text of the last box that was translated, to skip a box the camera sends twice. */
@@ -787,12 +790,26 @@ function captureBlob(): Promise<Blob | undefined> {
   return new Promise((resolve) => capture.toBlob((b) => resolve(b ?? undefined), "image/jpeg", 0.85));
 }
 
+function routeLabel(url: string): string {
+  return /trycloudflare\.com$/.test(new URL(url).hostname) ? "ผ่านอุโมงค์" : "ตรงในบ้าน";
+}
+
+/** Probe all the Mac's routes and use the quickest that answers (a no-op when there is only one). */
+async function chooseRoute(): Promise<boolean> {
+  if (!ocrAgent || ocrRoutes.length < 2) return true;
+  const best = await pickFastest(ocrRoutes, (u) => probeHealth(u));
+  if (!best) return false;
+  ocrAgent = { ...ocrAgent, url: best };
+  showAgentStatus();
+  return true;
+}
+
 function showAgentStatus() {
   ocrStatus.textContent = !prefs.macOcr
     ? "ปิดอยู่: ส่งภาพให้ Gemini อ่านเอง"
     : ocrAgent
       ? agentHealth.shouldTry(performance.now())
-        ? "Mac ออนไลน์: อ่านข้อความบน Mac แล้วส่งแค่ข้อความให้ Gemini"
+        ? `Mac ออนไลน์ (${routeLabel(ocrAgent.url)}): อ่านข้อความบน Mac แล้วส่งแค่ข้อความให้ Gemini`
         : "Mac ไม่ตอบ: ใช้การส่งภาพชั่วคราว แล้วจะลองใหม่เอง"
       : "ไม่พบ Mac (เปิดโปรแกรม OCR บน Mac แล้วรีโหลดหน้านี้): ส่งภาพให้ Gemini อ่านเอง";
 }
@@ -859,6 +876,11 @@ async function translateFrame(manual = false) {
       } catch {
         agentHealth.failed(performance.now());
         showAgentStatus();
+        // Another route may still work (e.g. left the home Wi-Fi: the tunnel does): look, and switch if so.
+        void chooseRoute().then((ok) => {
+          if (ok && ocrRoutes.length > 1) agentHealth.succeeded();
+          showAgentStatus();
+        });
         if (seq !== frameSeq) return;
         // fall through: send the picture
       }
@@ -1107,9 +1129,11 @@ btnText.addEventListener("click", () => {
 /** Ask the server who this code belongs to, and fill in the game list and the key box to match. */
 async function loadMe() {
   me = await fetchMe({ secret, geminiKey });
-  ocrAgent = me?.ocr;
+  ocrAgent = me?.ocr ? { url: me.ocr.url, token: me.ocr.token } : undefined;
+  ocrRoutes = me?.ocr ? (me.ocr.urls?.length ? me.ocr.urls : [me.ocr.url]) : [];
   if (ocrAgent) agentHealth.succeeded();
   showAgentStatus();
+  void chooseRoute();
   selGame.replaceChildren();
   if (!me) {
     whoami.textContent = secret ? "รหัสไม่ถูกต้อง หรือยังเชื่อมต่อเซิร์ฟเวอร์ไม่ได้" : "ใส่รหัสเข้าใช้งานที่เจ้าของให้";
@@ -1151,12 +1175,16 @@ setInterval(async () => {
   if (!stream || !secret) return;
   const fresh = await fetchMe({ secret, geminiKey });
   if (fresh) {
-    const changed = fresh.ocr?.url !== ocrAgent?.url;
-    ocrAgent = fresh.ocr;
+    const routes = fresh.ocr ? (fresh.ocr.urls?.length ? fresh.ocr.urls : [fresh.ocr.url]) : [];
+    const changed = routes.join(" ") !== ocrRoutes.join(" ");
+    ocrRoutes = routes;
+    if (!fresh.ocr) ocrAgent = undefined;
+    else if (changed || !ocrAgent) ocrAgent = { url: fresh.ocr.url, token: fresh.ocr.token };
     if (changed) {
-      agentHealth.succeeded();
+      if (ocrAgent) agentHealth.succeeded();
       showAgentStatus();
     }
+    void chooseRoute(); // conditions change (left the home Wi-Fi, came back): pick again
   }
 }, 90_000);
 

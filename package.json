@@ -1,6 +1,6 @@
 {
   "name": "sodsod-translate",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "description": "Realtime game text translator (camera -> Thai) powered by Gemini",
