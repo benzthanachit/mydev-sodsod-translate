@@ -163,6 +163,8 @@ export function buildUserPrompt({ text, history, mode, speaker }: UserPromptInpu
   if (!screen && speaker) parts.push(`Speaker shown on screen: ${speaker}`);
 
   if (text !== undefined) {
+    // The English is already known, so the model need not echo it back: fewer output tokens, lower cost.
+    parts.push("The English is already known: reply with the SPEAKER: and TH: lines only, and leave out the EN: line.");
     parts.push(`Translate this source text now:\n${text}`);
   } else {
     parts.push(

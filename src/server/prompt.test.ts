@@ -124,3 +124,19 @@ describe("buildUserPrompt", () => {
     expect(p).toContain("แรก");
   });
 });
+
+describe("buildUserPrompt with text that is already known", () => {
+  it("tells the model not to echo the English back, to save output tokens", () => {
+    expect(buildUserPrompt({ text: "Hi.", history: [] })).toContain("leave out the EN: line");
+    expect(buildUserPrompt({ text: "Hi.", history: [], mode: "screen" })).toContain("leave out the EN: line");
+  });
+
+  it("puts that instruction before the text, so the text stays last", () => {
+    const p = buildUserPrompt({ text: "Hi there.", history: [] });
+    expect(p.endsWith("Translate this source text now:\nHi there.")).toBe(true);
+  });
+
+  it("does not say it when the model has to read an image", () => {
+    expect(buildUserPrompt({ history: [] })).not.toContain("leave out the EN: line");
+  });
+});

@@ -132,6 +132,18 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ SPEND_STORE: "redis" })).toThrow(/SPEND_STORE/);
   });
 
+  it("has no OCR agent unless tokens are set, and refuses a half-set pair rather than guess", () => {
+    expect(loadConfig({}).agent).toBeUndefined();
+    expect(() => loadConfig({ AGENT_TOKEN: "a".repeat(20) })).toThrow(/OCR_TOKEN/);
+    expect(loadConfig({ AGENT_TOKEN: "a".repeat(20), OCR_TOKEN: "b".repeat(20) }).agent).toEqual({ token: "a".repeat(20), ocrToken: "b".repeat(20) });
+  });
+
+  it("refuses weak agent tokens, or the same one for both jobs", () => {
+    expect(() => loadConfig({ AGENT_TOKEN: "short", OCR_TOKEN: "b".repeat(20) })).toThrow(/AGENT_TOKEN/);
+    expect(() => loadConfig({ AGENT_TOKEN: "a".repeat(20), OCR_TOKEN: "short" })).toThrow(/OCR_TOKEN/);
+    expect(() => loadConfig({ AGENT_TOKEN: "a".repeat(20), OCR_TOKEN: "a".repeat(20) })).toThrow(/different/);
+  });
+
   it("treats an empty APP_SECRET as unset", () => {
     expect(loadConfig({ APP_SECRET: "" }).appSecret).toBeUndefined();
   });

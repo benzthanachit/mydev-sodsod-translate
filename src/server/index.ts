@@ -4,6 +4,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { GoogleAuth } from "google-auth-library";
 import { Accounts } from "./accounts";
+import { AgentRegistry } from "./agent-registry";
 import { createApp } from "./app";
 import { BudgetGuard } from "./budget";
 import { loadConfig } from "./config";
@@ -119,6 +120,7 @@ app.route(
     config,
     evaluator,
     accounts,
+    agent: config.agent ? { registry: new AgentRegistry({ staleAfterMs: 150_000 }), token: config.agent.token, ocrToken: config.agent.ocrToken } : undefined,
     version: { version: appVersion, revision: process.env.K_REVISION },
     games: GAMES.map(({ id, name }) => ({ id, name })),
     defaultGame: DEFAULT_GAME,

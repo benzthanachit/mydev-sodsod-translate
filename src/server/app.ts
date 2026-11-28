@@ -4,6 +4,7 @@ import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { Account } from "./accounts";
+import type { AgentRegistry } from "./agent-registry";
 import type { BudgetGuard } from "./budget";
 import { EvalError, type EvalVariant, type PackItem, type ScoreInput, type ScoreResult } from "./eval/service";
 import type { SessionStore } from "./history";
@@ -23,6 +24,11 @@ export interface AppDeps {
   accounts?: { resolve(secret: string, geminiKey?: string): Promise<Account | undefined> };
   /** Reported by /api/health so a phone can tell whether its page is out of date. */
   version?: { version: string; revision?: string };
+  /**
+   * The owner's Mac that reads text from pictures. It reports its address here (with `token`), and the
+   * owner's page is told where it is (and the `ocrToken` to use it). Off when not provided.
+   */
+  agent?: { registry: AgentRegistry; token: string; ocrToken: string };
   /** Games a request may choose from. */
   games?: Array<{ id: string; name: string }>;
   defaultGame?: string;
@@ -39,6 +45,7 @@ const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const MAX_TEXT_CHARS = 2000;
 const GAME_ID = /^[a-z0-9-]{1,32}$/;
 const MAX_KEY_CHARS = 256;
+const MAX_SPEAKER_CHARS = 60;
 
 const STATUS: Record<TranslateError["code"], ContentfulStatusCode> = {
   bad_request: 400,
@@ -110,6 +117,12 @@ function parseTranslateRequest(body: unknown, maxImageBytes: number): TranslateR
       throw new HttpError(400, "bad_request", 'imageDetail must be "low", "medium" or "high".');
     }
     req.imageDetail = b.imageDetail;
+  }
+  if (b.speaker !== undefined) {
+    if (typeof b.speaker !== "string" || b.speaker.length > MAX_SPEAKER_CHARS) {
+      throw new HttpError(400, "bad_request", `speaker must be a string up to ${MAX_SPEAKER_CHARS} chars.`);
+    }
+    if (b.speaker.trim() !== "") req.speaker = b.speaker.trim();
   }
   if (b.game !== undefined) {
     if (typeof b.game !== "string" || !GAME_ID.test(b.game)) {
@@ -191,6 +204,21 @@ export function createApp(deps: AppDeps): Hono<Env> {
 
   app.get("/api/health", (c) => c.json({ ok: true, model: config.geminiModel, ...deps.version }));
 
+  if (deps.agent) {
+    const { registry, token } = deps.agent;
+    app.post("/api/agent/register", async (c) => {
+      if (!safeEqual(c.req.header("x-agent-token") ?? "", token)) return c.json({ error: "unauthorized" }, 401);
+      try {
+        const body = (await readJson(c)) as { url?: unknown };
+        if (typeof body?.url !== "string") throw new Error("url is required.");
+        registry.register(body.url);
+        return c.json({ ok: true });
+      } catch (err) {
+        return errorResponse(c, err instanceof HttpError ? err : new HttpError(400, "bad_request", err instanceof Error ? err.message : "Bad request."));
+      }
+    });
+  }
+
   app.use("/api/*", async (c, next) => {
     const given = c.req.header("x-app-secret") ?? "";
     if (deps.accounts) {
@@ -212,7 +240,15 @@ export function createApp(deps: AppDeps): Hono<Env> {
 
   app.get("/api/me", (c) => {
     const a = c.get("account");
-    return c.json({ name: a.name, owner: a.owner, byoRequired: a.byoRequired, games, defaultGame });
+    const ocrUrl = a.owner ? deps.agent?.registry.current() : undefined;
+    return c.json({
+      name: a.name,
+      owner: a.owner,
+      byoRequired: a.byoRequired,
+      games,
+      defaultGame,
+      ...(ocrUrl && deps.agent ? { ocr: { url: ocrUrl, token: deps.agent.ocrToken } } : {}),
+    });
   });
 
   app.get("/api/games", (c) => c.json({ games, defaultGame }));

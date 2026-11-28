@@ -7,3 +7,6 @@ dist/
 .DS_Store
 
 .claude/
+
+# compiled Swift OCR helper (macOS)
+tools/ocr/bin/

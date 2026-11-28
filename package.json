@@ -1,6 +1,6 @@
 {
   "name": "sodsod-translate",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "Realtime game text translator (camera -> Thai) powered by Gemini",
@@ -12,7 +12,9 @@
     "start": "tsx src/server/index.ts",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:ocr": "swiftc -O tools/ocr/ocr-helper.swift -o tools/ocr/bin/ocr-helper",
+    "ocr-agent": "tsx --env-file=.env.ocr.local src/ocr/run.ts"
   },
   "engines": {
     "node": ">=20"

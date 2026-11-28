@@ -8,7 +8,7 @@ describe("parsePrefs", () => {
   });
 
   it("round-trips what it saves", () => {
-    const p = { view: "none", fontScale: 1.6, contrast: "high", showEnglish: false, haptics: false, cameraQuality: "saver", idleStopMin: 30 } as const;
+    const p = { view: "none", fontScale: 1.6, contrast: "high", showEnglish: false, haptics: false, cameraQuality: "saver", idleStopMin: 30, macOcr: false } as const;
     expect(parsePrefs(serializePrefs(p))).toEqual(p);
   });
 
@@ -29,6 +29,12 @@ describe("parsePrefs", () => {
   it("defaults to a cooler camera setting and stops the camera after 15 idle minutes", () => {
     expect(DEFAULT_PREFS.cameraQuality).toBe("balanced");
     expect(DEFAULT_PREFS.idleStopMin).toBe(15);
+  });
+
+  it("uses the Mac's OCR by default, when there is one", () => {
+    expect(DEFAULT_PREFS.macOcr).toBe(true);
+    expect(parsePrefs(JSON.stringify({ macOcr: "yes" })).macOcr).toBe(true);
+    expect(parsePrefs(JSON.stringify({ macOcr: false })).macOcr).toBe(false);
   });
 
   it("only accepts the known camera presets and idle times", () => {

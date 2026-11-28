@@ -17,6 +17,8 @@ export interface UiPrefs {
   cameraQuality: CameraQuality;
   /** Stop the camera after this many minutes without any text (0 = never). */
   idleStopMin: number;
+  /** Read text on the owner's Mac (when it is online) and send only text to the model: cheaper and quicker. */
+  macOcr: boolean;
 }
 
 export const IDLE_STOP_CHOICES = [0, 5, 10, 15, 30] as const;
@@ -24,7 +26,7 @@ export const IDLE_STOP_CHOICES = [0, 5, 10, 15, 30] as const;
 export const FONT_SCALE_MIN = 0.8;
 export const FONT_SCALE_MAX = 2.5;
 
-export const DEFAULT_PREFS: UiPrefs = { view: "camera", fontScale: 1, contrast: "normal", showEnglish: true, haptics: true, cameraQuality: "balanced", idleStopMin: 15 };
+export const DEFAULT_PREFS: UiPrefs = { view: "camera", fontScale: 1, contrast: "normal", showEnglish: true, haptics: true, cameraQuality: "balanced", idleStopMin: 15, macOcr: true };
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -45,6 +47,7 @@ export function parsePrefs(raw: string | null | undefined): UiPrefs {
     showEnglish: typeof o.showEnglish === "boolean" ? o.showEnglish : DEFAULT_PREFS.showEnglish,
     haptics: typeof o.haptics === "boolean" ? o.haptics : DEFAULT_PREFS.haptics,
     cameraQuality: o.cameraQuality === "sharp" || o.cameraQuality === "balanced" || o.cameraQuality === "saver" ? o.cameraQuality : DEFAULT_PREFS.cameraQuality,
+    macOcr: typeof o.macOcr === "boolean" ? o.macOcr : DEFAULT_PREFS.macOcr,
     idleStopMin: IDLE_STOP_CHOICES.some((c) => c === o.idleStopMin) ? (o.idleStopMin as number) : DEFAULT_PREFS.idleStopMin,
   };
 }

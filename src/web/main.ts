@@ -12,6 +12,9 @@ import { boxViewLayout } from "./view";
 import { formatVersion, isStale } from "./version";
 import { backLenses, lensConstraints, type Lens } from "./lens";
 import { SharpnessTracker, sharpness } from "./sharpness";
+import { AgentHealth, readViaAgent } from "./ocr-client";
+import { isSameBox } from "./ocr-text";
+import { splitSpeaker } from "./speaker";
 import { QUALITY_LABEL, cameraConstraints, type CameraQuality } from "./camera-quality";
 import { IDLE_STOP_CHOICES } from "./prefs";
 import { shouldAutoStop } from "./idle";
@@ -43,6 +46,8 @@ const zoomRow = $("zoomRow");
 const rngZoom = $<HTMLInputElement>("rngZoom");
 const outZoom = $("outZoom");
 const btnTorch = $<HTMLButtonElement>("btnTorch");
+const chkMacOcr = $<HTMLInputElement>("chkMacOcr");
+const ocrStatus = $("ocrStatus");
 const lensRow = $("lensRow");
 const selLens = $<HTMLSelectElement>("selLens");
 const lensHint = $("lensHint");
@@ -164,6 +169,14 @@ const logEntries: LogEntry[] = [];
 let prevRoi: Roi | undefined;
 let cameraCaps: CameraCaps = { torch: false };
 let torchOn = false;
+/** The owner's Mac, when it is online: it reads the text so only text needs to go to the model. */
+let ocrAgent: { url: string; token: string } | undefined;
+const agentHealth = new AgentHealth();
+/** The text of the last box that was translated, to skip a box the camera sends twice. */
+let lastOcrText: string | undefined;
+let ocrSkips = 0;
+let lastOcrMs: number | undefined;
+let frameSeq = 0;
 /** Which rear camera (lens) to use; empty = the browser's default rear camera. */
 let lensId = store.get("sodsod.lens") ?? "";
 const sharpTracker = new SharpnessTracker();
@@ -379,6 +392,7 @@ function applyPrefs() {
   selContrast.value = prefs.contrast;
   chkEn.checked = prefs.showEnglish;
   chkHaptic.checked = prefs.haptics;
+  chkMacOcr.checked = prefs.macOcr;
   updateGeometry();
 }
 
@@ -714,7 +728,7 @@ function analyze() {
   if (!inFlight && performance.now() >= holdStageUntil) {
     setStage(detectorStage(r.action), `${STAGES[detectorStage(r.action)].label} · เปลี่ยน ${(r.changed * 100).toFixed(2)}%`);
   }
-  if (r.action === "send") void translate({ image: captureRoi() });
+  if (r.action === "send") void translateFrame();
 }
 
 /** Rate how sharp the box looks right now, so the lens, zoom and distance can be tuned by eye. */
@@ -745,7 +759,72 @@ function captureRoi(): { mimeType: string; data: string } {
 // ---- translation -----------------------------------------------------------
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function translate(source: { image?: { mimeType: string; data: string }; text?: string }) {
+/** The box at the camera's own resolution (not shrunk), for the Mac to read. */
+function captureBlob(): Promise<Blob | undefined> {
+  const { sx, sy, sw, sh } = cropRect(video.videoWidth, video.videoHeight, roi);
+  const { width, height } = fitWidth(sw, sh, 1600);
+  capture.width = width;
+  capture.height = height;
+  captureCtx.drawImage(video, sx, sy, sw, sh, 0, 0, width, height);
+  return new Promise((resolve) => capture.toBlob((b) => resolve(b ?? undefined), "image/jpeg", 0.85));
+}
+
+function showAgentStatus() {
+  ocrStatus.textContent = !prefs.macOcr
+    ? "ปิดอยู่: ส่งภาพให้ Gemini อ่านเอง"
+    : ocrAgent
+      ? agentHealth.shouldTry(performance.now())
+        ? "Mac ออนไลน์: อ่านข้อความบน Mac แล้วส่งแค่ข้อความให้ Gemini"
+        : "Mac ไม่ตอบ: ใช้การส่งภาพชั่วคราว แล้วจะลองใหม่เอง"
+      : "ไม่พบ Mac (เปิดโปรแกรม OCR บน Mac แล้วรีโหลดหน้านี้): ส่งภาพให้ Gemini อ่านเอง";
+}
+
+/**
+ * Translate what the camera sees now. With the Mac online the text is read there first (about 60 ms),
+ * so only text goes to the model, and a box that is the same as the last one costs nothing. If the Mac
+ * does not answer quickly we simply send the picture as before.
+ */
+async function translateFrame(manual = false) {
+  const seq = ++frameSeq;
+  if (prefs.macOcr && ocrAgent && agentHealth.shouldTry(performance.now())) {
+    const blob = await captureBlob();
+    if (seq !== frameSeq) return; // a newer frame has taken over
+    if (blob) {
+      try {
+        const r = await readViaAgent({ url: ocrAgent.url, token: ocrAgent.token, image: blob });
+        agentHealth.succeeded();
+        if (seq !== frameSeq) return;
+        lastOcrMs = r.ms;
+        if (!sharpRow.hidden) {
+          const old = sentPreview.src;
+          sentPreview.src = URL.createObjectURL(blob);
+          if (old.startsWith("blob:")) URL.revokeObjectURL(old);
+        }
+        const { speaker, text } = mode === "dialogue" ? splitSpeaker(r.text) : { speaker: undefined, text: r.text.trim() };
+        if (!text) {
+          setStage("idle", "ไม่พบข้อความในกรอบ", 2000);
+          return;
+        }
+        const sameConversation = Date.now() - lastTranslateAt < CONVERSATION_GAP_MS;
+        if (!manual && mode === "dialogue" && sameConversation && isSameBox(lastOcrText, text)) {
+          ocrSkips += 1;
+          setStage("dup", `ข้าม: กล่องเดิม (ไม่เสียเงิน ${ocrSkips} ครั้ง)`, 1500);
+          return;
+        }
+        await translate({ text, speaker, fromOcr: true });
+        return;
+      } catch {
+        agentHealth.failed(performance.now());
+        showAgentStatus();
+        if (seq !== frameSeq) return;
+        // fall through: send the picture
+      }
+    }
+  }
+  await translate({ image: captureRoi() });
+}
+
+async function translate(source: { image?: { mimeType: string; data: string }; text?: string; speaker?: string; fromOcr?: boolean }) {
   inFlight?.abort(); // newest frame wins
   const ctl = new AbortController();
   inFlight = ctl;
@@ -754,9 +833,10 @@ async function translate(source: { image?: { mimeType: string; data: string }; t
   // Menus/quests are not part of the conversation, so they never reset (or join) it.
   const reset = reqMode === "dialogue" && (forceReset || Date.now() - lastTranslateAt > CONVERSATION_GAP_MS);
   if (reqMode === "dialogue") forceReset = false;
+  const { fromOcr, ...payload } = source;
   const body = {
     sessionId,
-    ...source,
+    ...payload,
     reset,
     nameStyle,
     mode: reqMode,
@@ -791,6 +871,7 @@ async function translate(source: { image?: { mimeType: string; data: string }; t
             }
             lastDialogueEn = last.en;
             lastTranslateAt = Date.now();
+            if (fromOcr && source.text !== undefined) lastOcrText = source.text;
             dialogueCalls += 1;
             if (last.duplicate) repeatedCalls += 1;
           }
@@ -800,7 +881,8 @@ async function translate(source: { image?: { mimeType: string; data: string }; t
             ? ` · แคช ${last.usage.cachedTokens}/${last.usage.inputTokens} token`
             : " · ไม่ได้ใช้แคช";
           const repeats = repeatedCalls > 0 ? ` · ซ้ำ ${repeatedCalls}/${dialogueCalls} ครั้ง` : "";
-          setStatus(`คำแรก ${Math.round(firstTokenMs ?? total)} ms · รวม ${total} ms${cached}${repeats}`);
+          const ocr = fromOcr && lastOcrMs !== undefined ? `OCR Mac ${Math.round(lastOcrMs)} ms · ` : "";
+          setStatus(`${ocr}คำแรก ${Math.round(firstTokenMs ?? total)} ms · รวม ${total} ms${cached}${repeats}`);
           setStage(last.duplicate ? "dup" : "ok", undefined, 1500);
           if (!last.duplicate && prefs.haptics) navigator.vibrate?.(40);
         }
@@ -863,6 +945,10 @@ function updatePrefs(patch: Partial<UiPrefs>) {
   savePrefs();
   applyPrefs();
 }
+chkMacOcr.addEventListener("change", () => {
+  updatePrefs({ macOcr: chkMacOcr.checked });
+  showAgentStatus();
+});
 rngFont.addEventListener("input", () => updatePrefs({ fontScale: Number(rngFont.value) }));
 selContrast.addEventListener("change", () => updatePrefs({ contrast: selContrast.value === "high" ? "high" : "normal" }));
 chkEn.addEventListener("change", () => updatePrefs({ showEnglish: chkEn.checked }));
@@ -946,12 +1032,13 @@ btnCamera.addEventListener("click", async () => {
 btnNow.addEventListener("click", () => {
   if (!stream) return;
   detector.reset();
-  void translate({ image: captureRoi() });
+  void translateFrame(true);
 });
 
 btnReset.addEventListener("click", async () => {
   forceReset = true;
   lastDialogueEn = undefined;
+  lastOcrText = undefined;
   detector.reset();
   speakerEl.textContent = "";
   thEl.textContent = "เริ่มบทสนทนาใหม่";
@@ -975,6 +1062,9 @@ btnText.addEventListener("click", () => {
 /** Ask the server who this code belongs to, and fill in the game list and the key box to match. */
 async function loadMe() {
   me = await fetchMe({ secret, geminiKey });
+  ocrAgent = me?.ocr;
+  if (ocrAgent) agentHealth.succeeded();
+  showAgentStatus();
   selGame.replaceChildren();
   if (!me) {
     whoami.textContent = secret ? "รหัสไม่ถูกต้อง หรือยังเชื่อมต่อเซิร์ฟเวอร์ไม่ได้" : "ใส่รหัสเข้าใช้งานที่เจ้าของให้";
@@ -1011,6 +1101,20 @@ async function showVersion() {
 }
 void showVersion();
 
+// The Mac's tunnel address changes whenever it restarts, and the Mac may come online later: ask again now and then.
+setInterval(async () => {
+  if (!stream || !secret) return;
+  const fresh = await fetchMe({ secret, geminiKey });
+  if (fresh) {
+    const changed = fresh.ocr?.url !== ocrAgent?.url;
+    ocrAgent = fresh.ocr;
+    if (changed) {
+      agentHealth.succeeded();
+      showAgentStatus();
+    }
+  }
+}, 90_000);
+
 void loadMe().then(() => {
     void refreshUsage();
     void warmUp();
@@ -1028,6 +1132,7 @@ selGame.addEventListener("change", () => {
   game = selGame.value;
   store.set("sodsod.game", game);
   forceReset = true; // a different game is a different conversation
+  lastOcrText = undefined;
   detector.reset();
   setStage("idle", `เปลี่ยนเกมเป็น ${selGame.selectedOptions[0]?.textContent ?? game}`, 3000);
   void warmUp();

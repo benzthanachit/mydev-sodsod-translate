@@ -71,6 +71,35 @@ async function collect(it: AsyncGenerator<TranslateUpdate>): Promise<TranslateUp
 
 const FULL = ["SPEAKER: Impa\nEN: Hi.\n", "TH: สวัส", "ดี", { usage: { inputTokens: 1000, outputTokens: 50 } }];
 
+describe("Translator with text read elsewhere (OCR)", () => {
+  const TH_ONLY = ["SPEAKER: Impa\n", "TH: สวัสดี"];
+
+  it("fills in the English from the request when the model leaves it out", async () => {
+    const { translator } = setup(TH_ONLY);
+    const out = await collect(translator.translate({ sessionId: "s", text: "Hello there.", speaker: "Impa" }));
+    expect(out.at(-1)).toMatchObject({ done: true, speaker: "Impa", en: "Hello there.", th: "สวัสดี" });
+  });
+
+  it("keeps the English the model gave if it gave some", async () => {
+    const { translator } = setup(["SPEAKER: Impa\nEN: Hello there!\nTH: สวัสดี"]);
+    const out = await collect(translator.translate({ sessionId: "s", text: "Hello there." }));
+    expect(out.at(-1)!.en).toBe("Hello there!");
+  });
+
+  it("tells the model who is speaking when the screen showed the name", async () => {
+    const { translator, calls } = setup(TH_ONLY);
+    await collect(translator.translate({ sessionId: "s", text: "Hello.", speaker: "Impa" }));
+    expect(calls[0]!.userPrompt).toContain("Speaker shown on screen: Impa");
+  });
+
+  it("remembers the known English in the conversation, and notices when it repeats", async () => {
+    const { translator } = setup(TH_ONLY);
+    await collect(translator.translate({ sessionId: "s", text: "Hello there." }));
+    const second = await collect(translator.translate({ sessionId: "s", text: "hello  there." }));
+    expect(second.at(-1)!.duplicate).toBe(true);
+  });
+});
+
 describe("Translator game selection", () => {
   const other: GameProfile = { ...profile, title: "Other Game", glossary: [{ term: "Gil", thai: "กิล" }], characters: [] };
   const profiles = { other };

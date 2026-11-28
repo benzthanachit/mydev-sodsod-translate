@@ -12,6 +12,8 @@ export interface Config {
   appSecret?: string;
   /** Other people allowed in, each with their own code and daily cap. */
   invites: InviteSpec[];
+  /** The owner's Mac that reads text from pictures: `token` lets it report its address, `ocrToken` lets the owner's page use it. */
+  agent?: { token: string; ocrToken: string };
   /** Where each person's daily spend is kept: lost on restart ("memory") or durable ("firestore"). */
   spendStore: "memory" | "firestore";
   geminiModel: string;
@@ -88,6 +90,14 @@ export function loadConfig(env: Env): Config {
     throw new Error("An INVITES code must differ from APP_SECRET.");
   }
 
+  let agent: Config["agent"];
+  if (env.AGENT_TOKEN || env.OCR_TOKEN) {
+    if ((env.AGENT_TOKEN ?? "").length < 16) throw new Error("AGENT_TOKEN must be at least 16 characters.");
+    if ((env.OCR_TOKEN ?? "").length < 16) throw new Error("OCR_TOKEN must be at least 16 characters.");
+    if (env.AGENT_TOKEN === env.OCR_TOKEN) throw new Error("AGENT_TOKEN and OCR_TOKEN must be different.");
+    agent = { token: env.AGENT_TOKEN!, ocrToken: env.OCR_TOKEN! };
+  }
+
   const geminiModel = env.GEMINI_MODEL || DEFAULT_MODEL;
   const requestedFallback = env.GEMINI_FALLBACK_MODEL || DEFAULT_FALLBACK_MODEL;
   const fallbackOff = ["off", "none", "0", "false"].includes(requestedFallback.toLowerCase());
@@ -97,6 +107,7 @@ export function loadConfig(env: Env): Config {
     port: num(env, "PORT", 8080, { min: 1, integer: true }),
     appSecret: env.APP_SECRET || undefined,
     invites,
+    agent,
     spendStore,
     geminiModel,
     fallbackModel,

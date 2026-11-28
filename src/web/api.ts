@@ -40,6 +40,8 @@ export interface Me {
   byoRequired: boolean;
   games: Array<{ id: string; name: string }>;
   defaultGame?: string;
+  /** Where the owner's Mac (which reads text from pictures) can be reached right now. */
+  ocr?: { url: string; token: string };
 }
 
 /** Who am I, and which games can I pick? Undefined when the code is wrong or the server cannot be reached. */

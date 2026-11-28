@@ -32,8 +32,15 @@ export interface TranslateRequest {
   mode?: TranslateMode;
   /** How closely to read the image in dialogue mode (lower = fewer tokens). Screen mode always uses high. */
   imageDetail?: MediaResolutionName;
+  /** The speaker's name when it was already read from the screen (e.g. by OCR). */
+  speaker?: string;
   /** Which game's notes to use (a key of `profiles`). Defaults to the translator's main profile. */
   game?: string;
+}
+
+/** When the English was handed to us, the model is told not to repeat it: fill it in from the request. */
+function knownEnglish(p: ParsedOutput, text: string | undefined): ParsedOutput {
+  return text !== undefined && !p.noText && !p.en && (p.th || p.speaker) ? { ...p, en: text } : p;
 }
 
 const normalizeBox = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
@@ -122,7 +129,7 @@ export class Translator {
     const llmReq: LlmRequest = {
       systemInstruction: prompts.system,
       ...(prompts.cacheable ? { cacheSystemInstruction: true, fallbackSystemInstruction: prompts.fallback } : {}),
-      userPrompt: buildUserPrompt({ text: req.text, history, mode: req.mode }),
+      userPrompt: buildUserPrompt({ text: req.text, history, mode: req.mode, speaker: req.speaker }),
       image: req.image,
       ...(screen
         ? { maxOutputTokens: SCREEN_MAX_OUTPUT_TOKENS, mediaResolution: "high" as const }
@@ -138,7 +145,7 @@ export class Translator {
       for await (const chunk of llm.stream(llmReq, signal)) {
         raw += chunk.text;
         if (chunk.usage) reported = chunk.usage;
-        const parsed = parseModelOutput(raw, { final: false });
+        const parsed = knownEnglish(parseModelOutput(raw, { final: false }), req.text);
         const key = JSON.stringify(parsed);
         if (key !== lastKey) {
           lastKey = key;
@@ -150,7 +157,7 @@ export class Translator {
       throw new TranslateError("upstream_error", err instanceof Error ? err.message : "Model call failed.");
     }
 
-    const final = parseModelOutput(raw, { final: true });
+    const final = knownEnglish(parseModelOutput(raw, { final: true }), req.text);
     const usage = reported ?? this.estimateUsage(llmReq, raw);
     const costUsd = budget.record(usage);
 
