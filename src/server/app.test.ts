@@ -80,6 +80,19 @@ describe("GET /api/health", () => {
   });
 });
 
+describe("GET /api/health version", () => {
+  it("tells which version and Cloud Run revision is serving, so a stale page can be spotted", async () => {
+    const app = createApp({
+      translator: { translate: async function* () {} },
+      budget: new BudgetGuard({ dailyBudgetUsd: 1, minIntervalMs: 0, pricing: { inputPerMillion: 1, outputPerMillion: 1 }, utcOffsetMinutes: 0 }),
+      sessions: new SessionStore({ maxTurns: 1, idleTtlMs: 1000 }),
+      config: { maxImageBytes: 1000, geminiModel: "m" },
+      version: { version: "0.3.0", revision: "sodsod-translate-00023-abc" },
+    });
+    expect(await (await app.request("/api/health")).json()).toMatchObject({ ok: true, version: "0.3.0", revision: "sodsod-translate-00023-abc" });
+  });
+});
+
 describe("auth", () => {
   it("rejects requests without the shared secret", async () => {
     const { app } = setup({ secret: "s3cret" });

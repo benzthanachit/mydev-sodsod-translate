@@ -9,6 +9,7 @@ import { parsePrefs, serializePrefs, type UiPrefs } from "./prefs";
 import { STAGES, detectorStage, type Stage } from "./stage";
 import { AutoTuner } from "./autotune";
 import { boxViewLayout } from "./view";
+import { formatVersion, isStale } from "./version";
 import { QUALITY_LABEL, cameraConstraints, type CameraQuality } from "./camera-quality";
 import { IDLE_STOP_CHOICES } from "./prefs";
 import { shouldAutoStop } from "./idle";
@@ -877,7 +878,23 @@ inSecret.value = secret;
 inSecret.addEventListener("change", () => {
   secret = inSecret.value.trim();
   store.set("sodsod.secret", secret);
-  void loadMe().then(() => {
+  /** Show which build this is, and offer a reload if the server has moved on to a newer one. */
+async function showVersion() {
+  const versionEl = $("version");
+  const btnUpdate = $<HTMLButtonElement>("btnUpdate");
+  versionEl.textContent = formatVersion({ version: __APP_VERSION__, builtAt: __BUILD_TIME__ });
+  try {
+    const h = (await (await fetch("/api/health", { cache: "no-store" })).json()) as { version?: string; revision?: string };
+    versionEl.textContent = formatVersion({ version: __APP_VERSION__, builtAt: __BUILD_TIME__, revision: h.revision });
+    btnUpdate.hidden = !isStale(__APP_VERSION__, h.version);
+  } catch {
+    /* offline: keep the page's own stamp */
+  }
+  btnUpdate.addEventListener("click", () => location.reload());
+}
+void showVersion();
+
+void loadMe().then(() => {
     void refreshUsage();
     void warmUp();
   });

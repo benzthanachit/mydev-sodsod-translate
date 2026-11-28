@@ -21,6 +21,8 @@ export interface AppDeps {
   config: { appSecret?: string; maxImageBytes: number; geminiModel: string };
   /** Several people, each with a code and a spending cap. Without it, `config.appSecret` is the only login. */
   accounts?: { resolve(secret: string, geminiKey?: string): Promise<Account | undefined> };
+  /** Reported by /api/health so a phone can tell whether its page is out of date. */
+  version?: { version: string; revision?: string };
   /** Games a request may choose from. */
   games?: Array<{ id: string; name: string }>;
   defaultGame?: string;
@@ -187,7 +189,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   const defaultGame = deps.defaultGame ?? games[0]?.id;
   const ownerAccount: Account = { id: "owner", name: "owner", owner: true, byoRequired: false, budget, translator };
 
-  app.get("/api/health", (c) => c.json({ ok: true, model: config.geminiModel }));
+  app.get("/api/health", (c) => c.json({ ok: true, model: config.geminiModel, ...deps.version }));
 
   app.use("/api/*", async (c, next) => {
     const given = c.req.header("x-app-secret") ?? "";

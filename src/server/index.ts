@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
@@ -18,6 +19,7 @@ import { LlmPool } from "./llm-pool";
 import { Translator } from "./translator";
 
 const config = loadConfig(process.env);
+const appVersion = (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }).version;
 const fake = process.env.FAKE_LLM === "1";
 const onCloudRun = Boolean(process.env.K_SERVICE);
 
@@ -117,6 +119,7 @@ app.route(
     config,
     evaluator,
     accounts,
+    version: { version: appVersion, revision: process.env.K_REVISION },
     games: GAMES.map(({ id, name }) => ({ id, name })),
     defaultGame: DEFAULT_GAME,
   }),
