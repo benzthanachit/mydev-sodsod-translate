@@ -8,8 +8,11 @@ const PLAIN = "plain prompt";
 interface FakeOpts {
   /** Errors thrown by successive caches.create calls ("ok" = succeed). */
   createScript?: Array<"ok" | Error>;
-  /** Errors thrown by successive generate calls before any chunk ("ok" = succeed). */
-  generateScript?: Array<"ok" | Error>;
+  /**
+   * What successive generate calls do: succeed ("ok"), throw before answering (an Error), never answer
+   * until aborted ("hang"), answer then fail ("midfail"), or answer slowly ("slow").
+   */
+  generateScript?: Array<"ok" | "hang" | "midfail" | "slow" | Error>;
   cachedTokens?: number;
 }
 
@@ -31,6 +34,25 @@ function fakeAi(opts: FakeOpts = {}) {
       async generateContentStream(params) {
         generateCalls.push(params);
         const next = (opts.generateScript ?? []).shift() ?? "ok";
+        if (next === "hang") {
+          const signal: AbortSignal | undefined = params.config?.abortSignal;
+          return new Promise((_, reject) => {
+            signal?.addEventListener("abort", () => reject(signal.reason ?? new Error("aborted")));
+          });
+        }
+        if (next === "midfail") {
+          return (async function* () {
+            yield { text: "TH: สวั" };
+            throw new Error("503 stream broke");
+          })();
+        }
+        if (next === "slow") {
+          return (async function* () {
+            yield { text: "TH: สวัส" };
+            await new Promise((r) => setTimeout(r, 80));
+            yield { text: "ดี" };
+          })();
+        }
         if (next !== "ok") throw next;
         return (async function* () {
           yield { text: "TH: สวัสดี", usageMetadata: { promptTokenCount: 5000, candidatesTokenCount: 20, cachedContentTokenCount: opts.cachedTokens } };
@@ -41,7 +63,14 @@ function fakeAi(opts: FakeOpts = {}) {
   return { ai, createCalls, generateCalls };
 }
 
-function makeLlm(opts: FakeOpts & { cache?: { enabled: boolean; ttlSeconds: number } } = {}) {
+function makeLlm(
+  opts: FakeOpts & {
+    cache?: { enabled: boolean; ttlSeconds: number };
+    fallbackModel?: string;
+    firstChunkTimeoutMs?: number;
+    onFallback?: (info: { from: string; to: string; reason: string }) => void;
+  } = {},
+) {
   const f = fakeAi(opts);
   const llm = new GeminiLlm(
     {
@@ -49,6 +78,9 @@ function makeLlm(opts: FakeOpts & { cache?: { enabled: boolean; ttlSeconds: numb
       auth: { kind: "apiKey", apiKey: "x" },
       mediaResolution: "medium",
       cache: opts.cache ?? { enabled: true, ttlSeconds: 1800 },
+      fallbackModel: opts.fallbackModel,
+      firstChunkTimeoutMs: opts.firstChunkTimeoutMs,
+      onFallback: opts.onFallback,
     },
     { ai: f.ai },
   );
@@ -100,6 +132,99 @@ describe("isCacheMissError", () => {
 
   it("ignores unrelated errors", () => {
     expect(isCacheMissError(new Error("429 resource exhausted"))).toBe(false);
+  });
+});
+
+describe("GeminiLlm fallback model", () => {
+  const withFallback = { fallbackModel: "gemini-backup" };
+  const text = (chunks: LlmChunk[]) => chunks.map((c) => c.text).join("");
+
+  it("answers with the fallback model when the main one fails before answering", async () => {
+    const seen: Array<{ from: string; to: string; reason: string }> = [];
+    const { llm, generateCalls } = makeLlm({
+      ...withFallback,
+      generateScript: [new Error("503 unavailable")],
+      onFallback: (i) => seen.push(i),
+    });
+    const chunks = await collect(llm.stream(cacheable()));
+    expect(text(chunks)).toBe("TH: สวัสดี");
+    expect(generateCalls.map((c) => c.model)).toEqual(["gemini-test", "gemini-backup"]);
+    expect(seen).toEqual([{ from: "gemini-test", to: "gemini-backup", reason: "503 unavailable" }]);
+  });
+
+  it("sends the plain prompt to the fallback, so a failure never waits for a second cache to be built", async () => {
+    const { llm, createCalls, generateCalls } = makeLlm({ ...withFallback, generateScript: [new Error("503")] });
+    await collect(llm.stream(cacheable()));
+    expect(createCalls.map((c) => c.model)).toEqual(["gemini-test"]);
+    expect(generateCalls[1].config.systemInstruction).toBe(PLAIN);
+    expect(generateCalls[1].config.cachedContent).toBeUndefined();
+  });
+
+  it("gives up on a main model that has not started answering in time", async () => {
+    const { llm, generateCalls } = makeLlm({ ...withFallback, firstChunkTimeoutMs: 20, generateScript: ["hang"] });
+    const chunks = await collect(llm.stream(cacheable()));
+    expect(text(chunks)).toBe("TH: สวัสดี");
+    expect(generateCalls.map((c) => c.model)).toEqual(["gemini-test", "gemini-backup"]);
+  });
+
+  it("does not cut off an answer that started in time but takes longer to finish", async () => {
+    const { llm, generateCalls } = makeLlm({ ...withFallback, firstChunkTimeoutMs: 30, generateScript: ["slow"] });
+    const chunks = await collect(llm.stream(cacheable()));
+    expect(text(chunks)).toBe("TH: สวัสดี");
+    expect(generateCalls).toHaveLength(1);
+  });
+
+  it("does not switch models once the answer has begun, since the subtitle would restart mid-sentence", async () => {
+    const { llm, generateCalls } = makeLlm({ ...withFallback, generateScript: ["midfail"] });
+    await expect(collect(llm.stream(cacheable()))).rejects.toThrow("stream broke");
+    expect(generateCalls).toHaveLength(1);
+  });
+
+  it("does not retry a request the model rejected as invalid", async () => {
+    const bad = Object.assign(new Error("400 bad request"), { status: 400 });
+    const { llm, generateCalls } = makeLlm({ ...withFallback, generateScript: [bad] });
+    await expect(collect(llm.stream(cacheable()))).rejects.toThrow("400");
+    expect(generateCalls).toHaveLength(1);
+  });
+
+  it("does switch when the main model no longer exists", async () => {
+    const gone = Object.assign(new Error("404 model not found"), { status: 404 });
+    const { llm, generateCalls } = makeLlm({ ...withFallback, generateScript: [gone] });
+    expect(text(await collect(llm.stream(cacheable())))).toBe("TH: สวัสดี");
+    expect(generateCalls).toHaveLength(2);
+  });
+
+  it("does not switch when the caller itself gave up", async () => {
+    const { llm, generateCalls } = makeLlm({ ...withFallback, firstChunkTimeoutMs: 5000, generateScript: ["hang"] });
+    const ctrl = new AbortController();
+    const run = collect(llm.stream(cacheable(), ctrl.signal));
+    setTimeout(() => ctrl.abort(new Error("client left")), 10);
+    await expect(run).rejects.toThrow("client left");
+    expect(generateCalls).toHaveLength(1);
+  });
+
+  it("reports the fallback's own error when both models fail", async () => {
+    const { llm, generateCalls } = makeLlm({
+      ...withFallback,
+      generateScript: [new Error("503 main"), new Error("429 backup")],
+    });
+    await expect(collect(llm.stream(cacheable()))).rejects.toThrow("429 backup");
+    expect(generateCalls).toHaveLength(2);
+  });
+
+  it("keeps the old behaviour when no fallback is configured", async () => {
+    const { llm, generateCalls } = makeLlm({ generateScript: [new Error("503 unavailable")] });
+    await expect(collect(llm.stream(cacheable()))).rejects.toThrow("503");
+    expect(generateCalls).toHaveLength(1);
+  });
+
+  it("still recovers from a vanished cache on the main model before considering the fallback", async () => {
+    const { llm, generateCalls } = makeLlm({
+      ...withFallback,
+      generateScript: [new Error("CachedContent not found (or permission denied)")],
+    });
+    await collect(llm.stream(cacheable()));
+    expect(generateCalls.map((c) => c.model)).toEqual(["gemini-test", "gemini-test"]);
   });
 });
 

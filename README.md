@@ -69,7 +69,9 @@ system prompt ของโหมดบทสนทนา (กฎ + พจนา�
 | ชื่อ | ค่าเริ่มต้น | หมายเหตุ |
 |---|---|---|
 | `APP_SECRET` | – | รหัสที่หน้าเว็บต้องส่ง (`x-app-secret`) **บังคับบน Cloud Run** |
-| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | ดูผลทดสอบด้านล่าง |
+| `GEMINI_MODEL` | `gemini-3.1-flash-lite` | ถูกกว่า 3.5 ~28% ดูผลทดสอบด้านล่าง |
+| `GEMINI_FALLBACK_MODEL` | `gemini-3.5-flash-lite` | ตอบแทนเมื่อโมเดลหลัก error/ไม่เริ่มตอบภายใน `FIRST_CHUNK_TIMEOUT_MS` (`off` = ปิด) ใช้ prompt ธรรมดา ไม่สร้างแคชใหม่ |
+| `FIRST_CHUNK_TIMEOUT_MS` | `5000` | รอ token แรกของโมเดลหลักได้นานแค่ไหนก่อนสลับ (เมื่อเริ่มตอบแล้วจะไม่สลับกลางประโยค) |
 | `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION` | – / `global` | ใช้ Vertex AI ผ่าน service account ของ Cloud Run (ไม่ต้องมี API key) |
 | `GEMINI_API_KEY` | – | ถ้าตั้ง จะใช้ Gemini API key แทน Vertex |
 | `DAILY_BUDGET_USD` | `1` | เพดานต่อวัน (เก็บใน RAM จึงใช้ `--max-instances 1`) |
@@ -99,7 +101,7 @@ gcloud run deploy sodsod-translate --source . --region asia-southeast1 \
 
 `gemini-2.5-flash-lite` **ไม่มีแล้ว (404)**. ใช้ได้: `gemini-3.1-flash-lite`, `gemini-3.5-flash-lite`, `gemini-3.5-flash`.
 
-- **ความนิ่ง (ยิงตรง 10 ครั้ง)**: `3.5-flash-lite` 1.0–1.5 วิ ทุกครั้ง, `3.5-flash` 1.2–1.5 วิ ทุกครั้ง แต่ `3.1-flash-lite` ช้า 10–30 วิ + 429 เป็นพักๆ จึงไม่ใช้เป็น default (ถ้าภายหลังนิ่งขึ้นค่อยลองใหม่ ถูกกว่าเล็กน้อย)
+- **ความนิ่ง (ยิงตรง 10 ครั้ง)**: `3.5-flash-lite` 1.0–1.5 วิ ทุกครั้ง, `3.5-flash` 1.2–1.5 วิ ทุกครั้ง แต่ `3.1-flash-lite` ช้า 10–30 วิ + 429 เป็นพักๆ ในช่วงนั้น ต่อมานิ่งขึ้น (33 คำขอ median 1.2 วิ, ผ่านกฎ 33/33, blind A/B ไม่แย่กว่า 3.5, ต้นทุน −28%) จึงใช้เป็น default **คู่กับ 3.5-flash-lite เป็นตัวสำรองอัตโนมัติ** (`GEMINI_FALLBACK_MODEL`) ราคาที่ตั้งใน `PRICE_*` ยังเป็นของ 3.5 โดยตั้งใจ เพดานรายวันจึงประเมินสูงกว่าจริงเล็กน้อย
 - **คุณภาพ** (บรรทัด BOTW: Revali/Impa/Kass/Beedle ทั้งโหมดข้อความและภาพ): ทุกรุ่นอ่านภาพกล่องข้อความได้ถูกต้องแม้ `MEDIA_RESOLUTION=low` และเก็บ glossary ได้ครบ `3.5-flash-lite` ตามน้ำเสียงตัวละครได้ดีหลังเสริมกฎใน prompt
 - ต้นทุนต่อครั้ง ~$0.0006 (input ~1.9k token ส่วนใหญ่คือ system prompt, output ~80 token)
 - SDK มี retry เริ่มต้น 5 ครั้ง/backoff 60 วิ ซึ่งทำให้ค้างนานตอนเจอ 429 โค้ดนี้ตั้งเป็น 2 ครั้ง/≤1 วิ/timeout 10 วิ (`realtimeHttpOptions`)

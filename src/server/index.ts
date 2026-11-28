@@ -33,6 +33,9 @@ const llm: LlmClient = fake
   ? new FakeLlm()
   : new GeminiLlm({
       model: config.geminiModel,
+      fallbackModel: config.fallbackModel,
+      firstChunkTimeoutMs: config.firstChunkTimeoutMs,
+      onFallback: ({ from, to, reason }) => console.warn(`[fallback] ${from} -> ${to}: ${reason}`),
       auth: config.auth,
       mediaResolution: config.mediaResolution,
       cache: config.cache,
@@ -56,7 +59,7 @@ app.use("/*", serveStatic({ root: "./dist/web" }));
 
 const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
   console.log(
-    `sodsod-translate listening on :${info.port} (${fake ? "FAKE LLM" : `model ${config.geminiModel}`}, ` +
+    `sodsod-translate listening on :${info.port} (${fake ? "FAKE LLM" : `model ${config.geminiModel}, fallback ${config.fallbackModel ?? "none"}`}, ` +
       `budget $${config.dailyBudgetUsd}/day)`,
   );
 });

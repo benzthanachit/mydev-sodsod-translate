@@ -108,6 +108,45 @@ export function isCacheMissError(err: unknown): boolean {
   return err instanceof Error && /cache(d)?[ _-]?content/i.test(err.message);
 }
 
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** A 400 is about our request, so another model would reject it too. Anything else (404, 429, 5xx, a stall) may be model-specific. */
+export function isInvalidRequestError(err: unknown): boolean {
+  return typeof err === "object" && err !== null && (err as { status?: unknown }).status === 400;
+}
+
+/**
+ * An abort signal that also fires when the model has not produced its first token by the deadline.
+ * After the first token it is disarmed, so a long answer is never cut off.
+ */
+class FirstChunkDeadline {
+  private readonly ctrl = new AbortController();
+  private timer?: ReturnType<typeof setTimeout>;
+  expired = false;
+
+  constructor(outer: AbortSignal | undefined, deadlineMs: number | undefined) {
+    if (outer?.aborted) this.ctrl.abort(outer.reason);
+    else outer?.addEventListener("abort", () => this.ctrl.abort(outer.reason), { once: true });
+    if (deadlineMs !== undefined) {
+      this.timer = setTimeout(() => {
+        this.expired = true;
+        this.ctrl.abort(new Error("first-token deadline"));
+      }, deadlineMs);
+    }
+  }
+
+  get signal(): AbortSignal {
+    return this.ctrl.signal;
+  }
+
+  disarm(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = undefined;
+  }
+}
+
 /** The slice of the SDK this client uses, so tests can substitute a fake. */
 export interface AiLike {
   models: {
@@ -132,6 +171,12 @@ export interface GeminiLlmOptions {
   /** Hard cap on output so a runaway answer cannot burn money. */
   maxOutputTokens?: number;
   cache?: { enabled: boolean; ttlSeconds: number };
+  /** Answers instead when `model` errors or stalls before its first token. */
+  fallbackModel?: string;
+  /** How long `model` gets to produce its first token when a fallback exists. */
+  firstChunkTimeoutMs?: number;
+  /** Told whenever a request is moved to the fallback model (for logging). */
+  onFallback?: (info: { from: string; to: string; reason: string }) => void;
   /** Called with the tokens written whenever a cache is renewed in the background (no request to bill). */
   onCacheWrite?: (tokens: number) => void;
 }
@@ -212,32 +257,68 @@ export class GeminiLlm implements LlmClient {
       maxOutputTokens: this.opts.maxOutputTokens ?? 600,
       mediaResolution: this.opts.mediaResolution,
     });
+    const { fallbackModel } = this.opts;
+    if (!fallbackModel) {
+      yield* this.streamFrom(this.opts.model, req, settings, signal, { useCache: true });
+      return;
+    }
+
+    const progress = { started: false };
+    try {
+      yield* this.streamFrom(this.opts.model, req, settings, signal, {
+        useCache: true,
+        deadlineMs: this.opts.firstChunkTimeoutMs ?? 5000,
+        progress,
+      });
+    } catch (err) {
+      // Once words have reached the subtitle, switching models would restart it mid-sentence.
+      if (progress.started || signal?.aborted || isInvalidRequestError(err)) throw err;
+      this.opts.onFallback?.({ from: this.opts.model, to: fallbackModel, reason: errorMessage(err) });
+      // Plain prompt: building a second cache here would add seconds to a request that is already late.
+      yield* this.streamFrom(fallbackModel, req, settings, signal, { useCache: false });
+    }
+  }
+
+  /** One model's attempt at a request, including the retry without a cache that vanished. */
+  private async *streamFrom(
+    model: string,
+    req: LlmRequest,
+    settings: { maxOutputTokens: number; mediaResolution: MediaResolutionName },
+    signal: AbortSignal | undefined,
+    opts: { useCache: boolean; deadlineMs?: number; progress?: { started: boolean } },
+  ): AsyncGenerator<LlmChunk> {
     // A cacheable request carries two prompts: the big one (cached) and the plain fallback.
     const plain = req.fallbackSystemInstruction ?? req.systemInstruction;
     const inline = req.cacheSystemInstruction ? plain : req.systemInstruction;
 
     let handle: CacheHandle | undefined;
-    if (req.cacheSystemInstruction && this.cache) handle = await this.cache.get(this.opts.model, req.systemInstruction);
+    if (opts.useCache && req.cacheSystemInstruction && this.cache) handle = await this.cache.get(model, req.systemInstruction);
 
+    const attempt = new FirstChunkDeadline(signal, opts.deadlineMs);
     let started = false;
     try {
       const source = handle ? { cachedContent: handle.name } : { system: inline };
-      for await (const chunk of this.generate(req, settings, signal, source, handle?.created ? handle.tokens : undefined)) {
+      for await (const chunk of this.generate(model, req, settings, attempt.signal, source, handle?.created ? handle.tokens : undefined)) {
         started = true;
+        if (opts.progress) opts.progress.started = true;
+        attempt.disarm();
         yield chunk;
       }
     } catch (err) {
       // The cache vanished between creation and use: drop it and answer once without it.
-      if (handle && !started && isCacheMissError(err)) {
+      if (handle && !started && !attempt.expired && isCacheMissError(err)) {
         this.cache?.invalidate(handle.name);
-        yield* this.generate(req, settings, signal, { system: plain });
+        yield* this.generate(model, req, settings, signal, { system: plain });
         return;
       }
-      throw err;
+      throw attempt.expired ? new Error(`no answer from ${model} within ${opts.deadlineMs}ms`) : err;
+    } finally {
+      attempt.disarm();
     }
   }
 
   private async *generate(
+    model: string,
     req: LlmRequest,
     settings: { maxOutputTokens: number; mediaResolution: MediaResolutionName },
     signal: AbortSignal | undefined,
@@ -245,9 +326,9 @@ export class GeminiLlm implements LlmClient {
     cacheWriteTokens?: number,
   ): AsyncGenerator<LlmChunk> {
     const response = await this.ai.models.generateContentStream({
-      model: this.opts.model,
+      model,
       contents: buildContents(req),
-      config: buildGenerateConfig({ model: this.opts.model, ...source, settings, signal }),
+      config: buildGenerateConfig({ model, ...source, settings, signal }),
     });
 
     for await (const chunk of response) {

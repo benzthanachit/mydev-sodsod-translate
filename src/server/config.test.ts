@@ -88,6 +88,28 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ MEDIA_RESOLUTION: "ultra" })).toThrow(/MEDIA_RESOLUTION/);
   });
 
+  it("answers with gemini-3.1-flash-lite and falls back to gemini-3.5-flash-lite by default", () => {
+    const c = loadConfig({});
+    expect(c.geminiModel).toBe("gemini-3.1-flash-lite");
+    expect(c.fallbackModel).toBe("gemini-3.5-flash-lite");
+    expect(c.firstChunkTimeoutMs).toBe(5000);
+  });
+
+  it("lets the fallback be changed or switched off", () => {
+    expect(loadConfig({ GEMINI_FALLBACK_MODEL: "gemini-3.5-flash" }).fallbackModel).toBe("gemini-3.5-flash");
+    expect(loadConfig({ GEMINI_FALLBACK_MODEL: "off" }).fallbackModel).toBeUndefined();
+    expect(loadConfig({ GEMINI_FALLBACK_MODEL: "none" }).fallbackModel).toBeUndefined();
+  });
+
+  it("has no fallback when it would be the same model as the main one", () => {
+    expect(loadConfig({ GEMINI_MODEL: "gemini-3.5-flash-lite" }).fallbackModel).toBeUndefined();
+  });
+
+  it("reads and validates the first-answer deadline", () => {
+    expect(loadConfig({ FIRST_CHUNK_TIMEOUT_MS: "3000" }).firstChunkTimeoutMs).toBe(3000);
+    expect(() => loadConfig({ FIRST_CHUNK_TIMEOUT_MS: "10" })).toThrow(/FIRST_CHUNK_TIMEOUT_MS/);
+  });
+
   it("treats an empty APP_SECRET as unset", () => {
     expect(loadConfig({ APP_SECRET: "" }).appSecret).toBeUndefined();
   });

@@ -10,6 +10,10 @@ export interface Config {
   /** Shared secret the web app must send. Unset = open (local dev only). */
   appSecret?: string;
   geminiModel: string;
+  /** Answers instead when the main model errors or stalls before it starts answering. */
+  fallbackModel?: string;
+  /** How long the main model gets to start answering before the fallback takes over. */
+  firstChunkTimeoutMs: number;
   auth: AuthConfig;
   nameStyle: NameStyle;
   /** Image detail sent to the model. Higher = better small-text reading, more tokens. */
@@ -33,10 +37,12 @@ type Env = Record<string, string | undefined>;
 /**
  * Verified on Vertex (global endpoint) on 2026-11-28: gemini-3.1-flash-lite, gemini-3.5-flash-lite
  * and gemini-3.5-flash exist; gemini-2.5-flash-lite no longer does (404).
- * 3.1-flash-lite had intermittent 10-30s stalls and 429s that day (7 of 10 direct calls slow),
- * while 3.5-flash-lite answered 10/10 in 1.0-1.5s, so it is the default.
+ * 3.1-flash-lite is ~28% cheaper per call and measured as good in a blind A/B, but earlier that day it
+ * stalled 10-30s on 7 of 10 direct calls, while 3.5-flash-lite answered 10/10 in 1.0-1.5s. So 3.1 is the
+ * default only together with 3.5 as an automatic fallback.
  */
-export const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+export const DEFAULT_MODEL = "gemini-3.1-flash-lite";
+export const DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite";
 
 function num(env: Env, name: string, fallback: number, opts: { min?: number; integer?: boolean } = {}): number {
   const raw = env[name];
@@ -68,10 +74,17 @@ export function loadConfig(env: Env): Config {
         location: env.GOOGLE_CLOUD_LOCATION || "global",
       };
 
+  const geminiModel = env.GEMINI_MODEL || DEFAULT_MODEL;
+  const requestedFallback = env.GEMINI_FALLBACK_MODEL || DEFAULT_FALLBACK_MODEL;
+  const fallbackOff = ["off", "none", "0", "false"].includes(requestedFallback.toLowerCase());
+  const fallbackModel = fallbackOff || requestedFallback === geminiModel ? undefined : requestedFallback;
+
   return {
     port: num(env, "PORT", 8080, { min: 1, integer: true }),
     appSecret: env.APP_SECRET || undefined,
-    geminiModel: env.GEMINI_MODEL || DEFAULT_MODEL,
+    geminiModel,
+    fallbackModel,
+    firstChunkTimeoutMs: num(env, "FIRST_CHUNK_TIMEOUT_MS", 5000, { min: 500, integer: true }),
     auth,
     nameStyle,
     mediaResolution,
