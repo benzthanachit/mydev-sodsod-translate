@@ -1,0 +1,179 @@
+import { describe, it, expect } from "vitest";
+import { Translator, TranslateError, type TranslateUpdate } from "./translator";
+import { BudgetGuard } from "./budget";
+import { SessionStore } from "./history";
+import type { LlmClient, LlmRequest } from "./llm";
+import type { GameProfile } from "./types";
+
+const profile: GameProfile = {
+  title: "Test Game",
+  summary: "A test game.",
+  rules: [],
+  glossary: [{ term: "Korok", thai: "โคร็อก" }],
+  characters: [{ name: "Impa", thaiName: "อิมปา", style: "elderly and formal" }],
+};
+
+const pricing = { inputPerMillion: 0.3, outputPerMillion: 2.5 };
+
+function setup(
+  script: Array<string | { usage: { inputTokens: number; outputTokens: number } }>,
+  opts: { dailyBudgetUsd?: number; minIntervalMs?: number; fail?: boolean } = {},
+) {
+  const calls: LlmRequest[] = [];
+  const llm: LlmClient = {
+    async *stream(req) {
+      calls.push(req);
+      if (opts.fail) throw new Error("boom");
+      for (const item of script) {
+        if (typeof item === "string") yield { text: item };
+        else yield { text: "", usage: item.usage };
+      }
+    },
+  };
+  let t = 1_000_000;
+  const budget = new BudgetGuard({
+    dailyBudgetUsd: opts.dailyBudgetUsd ?? 10,
+    minIntervalMs: opts.minIntervalMs ?? 0,
+    pricing,
+    utcOffsetMinutes: 420,
+    now: () => t,
+  });
+  const sessions = new SessionStore({ maxTurns: 5, idleTtlMs: 60_000, now: () => t });
+  const translator = new Translator({ llm, profile, budget, sessions, defaultNameStyle: "thai" });
+  return { translator, calls, budget, sessions, advance: (ms: number) => (t += ms) };
+}
+
+async function collect(it: AsyncGenerator<TranslateUpdate>): Promise<TranslateUpdate[]> {
+  const out: TranslateUpdate[] = [];
+  for await (const u of it) out.push(u);
+  return out;
+}
+
+const FULL = ["SPEAKER: Impa\nEN: Hi.\n", "TH: สวัส", "ดี", { usage: { inputTokens: 1000, outputTokens: 50 } }];
+
+describe("Translator.translate", () => {
+  it("streams progressively and finishes with a done update", async () => {
+    const { translator } = setup(FULL);
+    const updates = await collect(translator.translate({ sessionId: "s", text: "Hi." }));
+    const last = updates[updates.length - 1]!;
+    expect(last.done).toBe(true);
+    expect(last.th).toBe("สวัสดี");
+    expect(last.en).toBe("Hi.");
+    expect(last.speaker).toBe("Impa");
+    expect(updates.slice(0, -1).every((u) => !u.done)).toBe(true);
+    expect(updates.some((u) => u.th === "สวัส")).toBe(true);
+  });
+
+  it("reports token usage and cost in the final update", async () => {
+    const { translator } = setup(FULL);
+    const updates = await collect(translator.translate({ sessionId: "s", text: "Hi." }));
+    const usage = updates[updates.length - 1]!.usage!;
+    expect(usage.inputTokens).toBe(1000);
+    expect(usage.outputTokens).toBe(50);
+    expect(usage.costUsd).toBeCloseTo((1000 * 0.3 + 50 * 2.5) / 1e6, 10);
+  });
+
+  it("records the spend in the budget", async () => {
+    const { translator, budget } = setup(FULL);
+    await collect(translator.translate({ sessionId: "s", text: "Hi." }));
+    expect(budget.snapshot().calls).toBe(1);
+    expect(budget.snapshot().spentUsd).toBeGreaterThan(0);
+  });
+
+  it("builds the prompt from the game profile and the source text", async () => {
+    const { translator, calls } = setup(FULL);
+    await collect(translator.translate({ sessionId: "s", text: "Hello there" }));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.systemInstruction).toContain("Test Game");
+    expect(calls[0]!.systemInstruction).toContain("Korok → โคร็อก");
+    expect(calls[0]!.userPrompt).toContain("Hello there");
+    expect(calls[0]!.image).toBeUndefined();
+  });
+
+  it("forwards an image to the model", async () => {
+    const { translator, calls } = setup(FULL);
+    await collect(
+      translator.translate({ sessionId: "s", image: { mimeType: "image/jpeg", dataBase64: "AAAA" } }),
+    );
+    expect(calls[0]!.image).toEqual({ mimeType: "image/jpeg", dataBase64: "AAAA" });
+    expect(calls[0]!.userPrompt.toLowerCase()).toContain("image");
+  });
+
+  it("feeds earlier lines of the same session back as context", async () => {
+    const { translator, calls } = setup(FULL);
+    await collect(translator.translate({ sessionId: "s", text: "Hi." }));
+    await collect(translator.translate({ sessionId: "s", text: "Next." }));
+    expect(calls[1]!.userPrompt).toContain("Recent lines");
+    expect(calls[1]!.userPrompt).toContain("Hi.");
+    expect(calls[1]!.userPrompt).toContain("สวัสดี");
+  });
+
+  it("does not leak context between sessions", async () => {
+    const { translator, calls } = setup(FULL);
+    await collect(translator.translate({ sessionId: "a", text: "Hi." }));
+    await collect(translator.translate({ sessionId: "b", text: "Other." }));
+    expect(calls[1]!.userPrompt).not.toContain("Recent lines");
+  });
+
+  it("clears the session first when reset is requested", async () => {
+    const { translator, calls } = setup(FULL);
+    await collect(translator.translate({ sessionId: "s", text: "Hi." }));
+    await collect(translator.translate({ sessionId: "s", text: "New scene.", reset: true }));
+    expect(calls[1]!.userPrompt).not.toContain("Recent lines");
+  });
+
+  it("switches proper-noun handling with nameStyle", async () => {
+    const { translator, calls } = setup(FULL);
+    await collect(translator.translate({ sessionId: "s", text: "Hi.", nameStyle: "english" }));
+    expect(calls[0]!.systemInstruction).not.toContain("Korok → โคร็อก");
+  });
+
+  it("treats NO_TEXT as a result without adding it to history, but still charges for it", async () => {
+    const { translator, budget, sessions } = setup(["NO_TEXT", { usage: { inputTokens: 500, outputTokens: 3 } }]);
+    const updates = await collect(translator.translate({ sessionId: "s", image: { mimeType: "image/jpeg", dataBase64: "AA" } }));
+    const last = updates[updates.length - 1]!;
+    expect(last.noText).toBe(true);
+    expect(last.done).toBe(true);
+    expect(sessions.getHistory("s")).toEqual([]);
+    expect(budget.snapshot().calls).toBe(1);
+  });
+
+  it("falls back to a conservative estimate when the model reports no usage", async () => {
+    const { translator } = setup(["SPEAKER: NONE\nEN: Hi.\nTH: สวัสดี"]);
+    const updates = await collect(translator.translate({ sessionId: "s", text: "Hi." }));
+    const usage = updates[updates.length - 1]!.usage!;
+    expect(usage.inputTokens).toBeGreaterThan(0);
+    expect(usage.outputTokens).toBeGreaterThan(0);
+  });
+
+  it("rejects a request with neither text nor image", async () => {
+    const { translator } = setup(FULL);
+    await expect(collect(translator.translate({ sessionId: "s" }))).rejects.toMatchObject({ code: "bad_request" });
+  });
+
+  it("refuses without calling the model once the budget is spent", async () => {
+    const { translator, calls } = setup(FULL, { dailyBudgetUsd: 0.0001 });
+    await collect(translator.translate({ sessionId: "s", text: "Hi." }));
+    const err = await collect(translator.translate({ sessionId: "s", text: "Again." })).catch((e) => e);
+    expect(err).toBeInstanceOf(TranslateError);
+    expect(err.code).toBe("budget_exceeded");
+    expect(calls).toHaveLength(1);
+  });
+
+  it("rate limits rapid calls from one session", async () => {
+    const { translator, calls } = setup(FULL, { minIntervalMs: 1000 });
+    await collect(translator.translate({ sessionId: "s", text: "Hi." }));
+    const err = await collect(translator.translate({ sessionId: "s", text: "Again." })).catch((e) => e);
+    expect(err.code).toBe("rate_limited");
+    expect(err.retryAfterMs).toBeGreaterThan(0);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("wraps model failures and does not charge for them", async () => {
+    const { translator, budget } = setup(FULL, { fail: true });
+    const err = await collect(translator.translate({ sessionId: "s", text: "Hi." })).catch((e) => e);
+    expect(err).toBeInstanceOf(TranslateError);
+    expect(err.code).toBe("upstream_error");
+    expect(budget.snapshot().calls).toBe(0);
+  });
+});

@@ -1,0 +1,82 @@
+import type { Pricing } from "./budget";
+import type { NameStyle } from "./types";
+
+export type AuthConfig =
+  | { kind: "apiKey"; apiKey: string }
+  | { kind: "vertex"; project?: string; location: string };
+
+export interface Config {
+  port: number;
+  /** Shared secret the web app must send. Unset = open (local dev only). */
+  appSecret?: string;
+  geminiModel: string;
+  auth: AuthConfig;
+  nameStyle: NameStyle;
+  /** Image detail sent to the model. Higher = better small-text reading, more tokens. */
+  mediaResolution: MediaResolutionName;
+  dailyBudgetUsd: number;
+  minIntervalMs: number;
+  pricing: Pricing;
+  maxTurns: number;
+  /** A session idle this long starts a new conversation. */
+  idleTtlMs: number;
+  maxImageBytes: number;
+  utcOffsetMinutes: number;
+}
+
+export type MediaResolutionName = "low" | "medium" | "high";
+
+type Env = Record<string, string | undefined>;
+
+export const DEFAULT_MODEL = "gemini-2.5-flash-lite";
+
+function num(env: Env, name: string, fallback: number, opts: { min?: number; integer?: boolean } = {}): number {
+  const raw = env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const n = Number(raw);
+  const min = opts.min ?? 0;
+  if (!Number.isFinite(n) || n < min || (opts.integer && !Number.isInteger(n))) {
+    throw new Error(`${name} must be a number >= ${min}, got "${raw}"`);
+  }
+  return n;
+}
+
+export function loadConfig(env: Env): Config {
+  const nameStyle = env.NAME_STYLE ?? "thai";
+  if (nameStyle !== "thai" && nameStyle !== "english") {
+    throw new Error(`NAME_STYLE must be "thai" or "english", got "${nameStyle}"`);
+  }
+
+  const mediaResolution = env.MEDIA_RESOLUTION ?? "medium";
+  if (mediaResolution !== "low" && mediaResolution !== "medium" && mediaResolution !== "high") {
+    throw new Error(`MEDIA_RESOLUTION must be "low", "medium" or "high", got "${mediaResolution}"`);
+  }
+
+  const auth: AuthConfig = env.GEMINI_API_KEY
+    ? { kind: "apiKey", apiKey: env.GEMINI_API_KEY }
+    : {
+        kind: "vertex",
+        project: env.GOOGLE_CLOUD_PROJECT || undefined,
+        location: env.GOOGLE_CLOUD_LOCATION || "global",
+      };
+
+  return {
+    port: num(env, "PORT", 8080, { min: 1, integer: true }),
+    appSecret: env.APP_SECRET || undefined,
+    geminiModel: env.GEMINI_MODEL || DEFAULT_MODEL,
+    auth,
+    nameStyle,
+    mediaResolution,
+    dailyBudgetUsd: num(env, "DAILY_BUDGET_USD", 1),
+    minIntervalMs: num(env, "MIN_INTERVAL_MS", 800),
+    // Defaults are deliberately a bit pessimistic so the cap trips early, not late.
+    pricing: {
+      inputPerMillion: num(env, "PRICE_INPUT_PER_M", 0.3),
+      outputPerMillion: num(env, "PRICE_OUTPUT_PER_M", 2.5),
+    },
+    maxTurns: num(env, "MAX_TURNS", 8, { min: 1, integer: true }),
+    idleTtlMs: num(env, "SESSION_IDLE_MS", 90_000, { min: 1 }),
+    maxImageBytes: num(env, "MAX_IMAGE_BYTES", 1_500_000, { min: 1, integer: true }),
+    utcOffsetMinutes: num(env, "TZ_OFFSET_MINUTES", 420),
+  };
+}

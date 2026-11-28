@@ -1,0 +1,181 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { streamSSE } from "hono/streaming";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
+import type { BudgetGuard } from "./budget";
+import type { SessionStore } from "./history";
+import { TranslateError, type TranslateRequest, type TranslateUpdate } from "./translator";
+import type { NameStyle } from "./types";
+
+export interface AppDeps {
+  translator: { translate(req: TranslateRequest, signal?: AbortSignal): AsyncIterable<TranslateUpdate> };
+  budget: BudgetGuard;
+  sessions: SessionStore;
+  config: { appSecret?: string; maxImageBytes: number; geminiModel: string };
+}
+
+const SESSION_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+const MAX_TEXT_CHARS = 2000;
+
+const STATUS: Record<TranslateError["code"], ContentfulStatusCode> = {
+  bad_request: 400,
+  rate_limited: 429,
+  budget_exceeded: 429,
+  upstream_error: 502,
+};
+
+function safeEqual(a: string, b: string): boolean {
+  const ha = createHash("sha256").update(a).digest();
+  const hb = createHash("sha256").update(b).digest();
+  return timingSafeEqual(ha, hb);
+}
+
+class HttpError extends Error {
+  constructor(
+    readonly status: ContentfulStatusCode,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function parseTranslateRequest(body: unknown, maxImageBytes: number): TranslateRequest {
+  if (typeof body !== "object" || body === null) throw new HttpError(400, "bad_request", "Body must be a JSON object.");
+  const b = body as Record<string, unknown>;
+
+  if (typeof b.sessionId !== "string" || !SESSION_ID.test(b.sessionId)) {
+    throw new HttpError(400, "bad_request", "sessionId must be 1-64 chars of letters, digits, _ or -.");
+  }
+  const req: TranslateRequest = { sessionId: b.sessionId };
+
+  if (b.text !== undefined) {
+    if (typeof b.text !== "string" || b.text.length > MAX_TEXT_CHARS) {
+      throw new HttpError(400, "bad_request", `text must be a string up to ${MAX_TEXT_CHARS} chars.`);
+    }
+    req.text = b.text;
+  }
+
+  if (b.image !== undefined) {
+    const img = b.image as Record<string, unknown> | null;
+    if (!img || typeof img.mimeType !== "string" || !IMAGE_TYPES.has(img.mimeType)) {
+      throw new HttpError(400, "bad_request", "image.mimeType must be image/jpeg, image/png or image/webp.");
+    }
+    if (typeof img.data !== "string" || !BASE64.test(img.data)) {
+      throw new HttpError(400, "bad_request", "image.data must be base64.");
+    }
+    if (Math.floor((img.data.length * 3) / 4) > maxImageBytes) {
+      throw new HttpError(413, "payload_too_large", `Image exceeds ${maxImageBytes} bytes.`);
+    }
+    req.image = { mimeType: img.mimeType, dataBase64: img.data };
+  }
+
+  if (req.text === undefined && !req.image) throw new HttpError(400, "bad_request", "Provide `text` or `image`.");
+
+  if (b.reset !== undefined) {
+    if (typeof b.reset !== "boolean") throw new HttpError(400, "bad_request", "reset must be a boolean.");
+    req.reset = b.reset;
+  }
+  if (b.nameStyle !== undefined) {
+    if (b.nameStyle !== "thai" && b.nameStyle !== "english") {
+      throw new HttpError(400, "bad_request", 'nameStyle must be "thai" or "english".');
+    }
+    req.nameStyle = b.nameStyle as NameStyle;
+  }
+  return req;
+}
+
+function errorResponse(c: Context, err: unknown) {
+  if (err instanceof HttpError) return c.json({ error: err.code, message: err.message }, err.status);
+  if (err instanceof TranslateError) {
+    const headers: Record<string, string> = {};
+    if (err.retryAfterMs !== undefined) headers["Retry-After"] = String(Math.ceil(err.retryAfterMs / 1000));
+    return c.json({ error: err.code, message: err.message, retryAfterMs: err.retryAfterMs }, STATUS[err.code], headers);
+  }
+  console.error("Unhandled error:", err);
+  return c.json({ error: "internal", message: "Internal error." }, 500);
+}
+
+async function readJson(c: Context): Promise<unknown> {
+  try {
+    return await c.req.json();
+  } catch {
+    throw new HttpError(400, "bad_request", "Body must be valid JSON.");
+  }
+}
+
+export function createApp(deps: AppDeps): Hono {
+  const { translator, budget, sessions, config } = deps;
+  const app = new Hono();
+
+  app.get("/api/health", (c) => c.json({ ok: true, model: config.geminiModel }));
+
+  app.use("/api/*", async (c, next) => {
+    if (config.appSecret) {
+      const given = c.req.header("x-app-secret") ?? "";
+      if (!safeEqual(given, config.appSecret)) return c.json({ error: "unauthorized" }, 401);
+    }
+    await next();
+  });
+
+  app.get("/api/usage", (c) => c.json({ ...budget.snapshot(), model: config.geminiModel }));
+
+  app.post("/api/reset", async (c) => {
+    try {
+      const body = (await readJson(c)) as Record<string, unknown> | null;
+      const id = body?.sessionId;
+      if (typeof id !== "string" || !SESSION_ID.test(id)) {
+        throw new HttpError(400, "bad_request", "Invalid sessionId.");
+      }
+      sessions.reset(id);
+      return c.json({ ok: true });
+    } catch (err) {
+      return errorResponse(c, err);
+    }
+  });
+
+  app.post(
+    "/api/translate",
+    bodyLimit({
+      // base64 inflates by 4/3; leave room for the JSON envelope.
+      maxSize: Math.ceil((config.maxImageBytes * 4) / 3) + 16_384,
+      onError: (c) => c.json({ error: "payload_too_large", message: "Request body too large." }, 413),
+    }),
+    async (c) => {
+      let iterator: AsyncIterator<TranslateUpdate>;
+      let first: IteratorResult<TranslateUpdate>;
+      const abort = new AbortController();
+      c.req.raw.signal.addEventListener("abort", () => abort.abort());
+
+      try {
+        const req = parseTranslateRequest(await readJson(c), config.maxImageBytes);
+        iterator = translator.translate(req, abort.signal)[Symbol.asyncIterator]();
+        // Pull the first update before opening the stream so pre-flight
+        // failures (rate limit, budget, bad input) become proper HTTP errors.
+        first = await iterator.next();
+      } catch (err) {
+        return errorResponse(c, err);
+      }
+
+      return streamSSE(c, async (stream) => {
+        stream.onAbort(() => abort.abort());
+        try {
+          let step = first;
+          while (!step.done) {
+            await stream.writeSSE({ data: JSON.stringify(step.value) });
+            step = await iterator.next();
+          }
+        } catch (err) {
+          const code = err instanceof TranslateError ? err.code : "internal";
+          const message = err instanceof Error ? err.message : "Unknown error.";
+          await stream.writeSSE({ event: "error", data: JSON.stringify({ code, message }) });
+        }
+      });
+    },
+  );
+
+  return app;
+}
