@@ -31,7 +31,7 @@ FAKE_LLM=1 npm run build && FAKE_LLM=1 npm start   # ทดลอง UI ทั�
 | ชื่อ | ค่าเริ่มต้น | หมายเหตุ |
 |---|---|---|
 | `APP_SECRET` | – | รหัสที่หน้าเว็บต้องส่ง (`x-app-secret`) **บังคับบน Cloud Run** |
-| `GEMINI_MODEL` | `gemini-3.1-flash-lite` | ดูผลทดสอบด้านล่าง |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | ดูผลทดสอบด้านล่าง |
 | `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION` | – / `global` | ใช้ Vertex AI ผ่าน service account ของ Cloud Run (ไม่ต้องมี API key) |
 | `GEMINI_API_KEY` | – | ถ้าตั้ง จะใช้ Gemini API key แทน Vertex |
 | `DAILY_BUDGET_USD` | `1` | เพดานต่อวัน (เก็บใน RAM จึงใช้ `--max-instances 1`) |
@@ -54,10 +54,14 @@ gcloud run deploy sodsod-translate --source . --region asia-southeast1 \
   --env-vars-file .env.production.local   # ไฟล์ YAML ที่ gitignore ไว้ มี APP_SECRET ฯลฯ
 ```
 
-## ผลทดสอบโมเดล (Vertex, 2026-11-28)
+## ผลทดสอบโมเดล (Vertex global endpoint, 2026-11-28)
 
 `gemini-2.5-flash-lite` **ไม่มีแล้ว (404)**. ใช้ได้: `gemini-3.1-flash-lite`, `gemini-3.5-flash-lite`, `gemini-3.5-flash`.
-บรรทัดทดสอบ BOTW (Revali/Impa/Kass/Beedle) ทั้งโหมดข้อความและภาพ: `3.1-flash-lite` ทำตามสไตล์ตัวละครดีที่สุดและถูกสุด (~1.2 วิ ต่อครั้ง, ~1.8k input token ส่วนใหญ่คือ system prompt) `3.5-flash-lite` เริ่มหลุดน้ำเสียงบางบรรทัด
+
+- **ความนิ่ง (ยิงตรง 10 ครั้ง)**: `3.5-flash-lite` 1.0–1.5 วิ ทุกครั้ง, `3.5-flash` 1.2–1.5 วิ ทุกครั้ง แต่ `3.1-flash-lite` ช้า 10–30 วิ + 429 เป็นพักๆ จึงไม่ใช้เป็น default (ถ้าภายหลังนิ่งขึ้นค่อยลองใหม่ ถูกกว่าเล็กน้อย)
+- **คุณภาพ** (บรรทัด BOTW: Revali/Impa/Kass/Beedle ทั้งโหมดข้อความและภาพ): ทุกรุ่นอ่านภาพกล่องข้อความได้ถูกต้องแม้ `MEDIA_RESOLUTION=low` และเก็บ glossary ได้ครบ `3.5-flash-lite` ตามน้ำเสียงตัวละครได้ดีหลังเสริมกฎใน prompt
+- ต้นทุนต่อครั้ง ~$0.0006 (input ~1.9k token ส่วนใหญ่คือ system prompt, output ~80 token)
+- SDK มี retry เริ่มต้น 5 ครั้ง/backoff 60 วิ ซึ่งทำให้ค้างนานตอนเจอ 429 โค้ดนี้ตั้งเป็น 2 ครั้ง/≤1 วิ/timeout 10 วิ (`realtimeHttpOptions`)
 
 ## ต่อยอด
 

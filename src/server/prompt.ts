@@ -41,7 +41,7 @@ export function buildSystemInstruction(profile: GameProfile, opts: SystemOptions
     ].join(" "),
     [
       "Output protocol (exactly this, nothing else):",
-      "SPEAKER: <speaker name exactly as shown on screen, or NONE>",
+      "SPEAKER: <speaker name exactly as shown on screen, always in English (e.g. Impa), or NONE>",
       "EN: <the English source text, transcribed exactly>",
       "TH: <the Thai translation>",
       "If there is no dialogue or story text to translate, output exactly: NO_TEXT",
@@ -50,6 +50,7 @@ export function buildSystemInstruction(profile: GameProfile, opts: SystemOptions
     [
       "Rules:",
       "- Use the recent lines for context. Keep pronouns, tone and terminology consistent. If the current text continues a sentence from the previous box, make the Thai flow on from it.",
+      "- When the speaker is a listed character, always follow that character's speech style and pronouns below, and never switch to a different register.",
       ...profile.rules.map((r) => `- ${r}`),
     ].join("\n"),
     glossary ? `Glossary:\n${glossary}` : "",

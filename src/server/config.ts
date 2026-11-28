@@ -31,9 +31,10 @@ type Env = Record<string, string | undefined>;
 /**
  * Verified on Vertex (global endpoint) on 2026-11-28: gemini-3.1-flash-lite, gemini-3.5-flash-lite
  * and gemini-3.5-flash exist; gemini-2.5-flash-lite no longer does (404).
- * 3.1-flash-lite followed the per-character speech styles best in our BOTW test lines.
+ * 3.1-flash-lite had intermittent 10-30s stalls and 429s that day (7 of 10 direct calls slow),
+ * while 3.5-flash-lite answered 10/10 in 1.0-1.5s, so it is the default.
  */
-export const DEFAULT_MODEL = "gemini-3.1-flash-lite";
+export const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 
 function num(env: Env, name: string, fallback: number, opts: { min?: number; integer?: boolean } = {}): number {
   const raw = env[name];

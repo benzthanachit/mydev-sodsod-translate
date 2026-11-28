@@ -95,7 +95,7 @@ export const botw: GameProfile = {
       name: "Impa",
       thaiName: "อิมปา",
       style:
-        "Elder of Kakariko Village; wise, calm, gentle elderly woman. Dignified and slightly formal; refers to herself as ข้า and to Link respectfully as ท่าน.",
+        "Elder of Kakariko Village; wise, calm, gentle elderly woman. Dignified and slightly formal; refers to herself as ข้า and to Link respectfully as ท่าน. Never ends sentences with ค่ะ/คะ.",
     },
     {
       name: "Purah",

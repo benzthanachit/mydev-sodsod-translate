@@ -63,6 +63,12 @@ describe("buildSystemInstruction", () => {
     expect(sys).toContain("NO_TEXT");
   });
 
+  it("requires speaker names in English and character voices to be honoured", () => {
+    expect(sys).toContain("always in English");
+    expect(sys.toLowerCase()).toContain("speech style");
+    expect(sys.toLowerCase()).toContain("pronoun");
+  });
+
   it("asks for Thai output and forbids explanations", () => {
     expect(sys.toLowerCase()).toContain("thai");
     expect(sys.toLowerCase()).toContain("no explanation");
