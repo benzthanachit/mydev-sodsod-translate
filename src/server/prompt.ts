@@ -1,4 +1,4 @@
-import type { GameProfile, GlossaryEntry, NameStyle, Turn } from "./types";
+import type { GameProfile, GlossaryEntry, NameStyle, TranslateMode, Turn } from "./types";
 
 /** One glossary line per term. In english style the Thai rendering is omitted. */
 export function formatGlossary(entries: GlossaryEntry[], nameStyle: NameStyle): string {
@@ -12,6 +12,14 @@ export function formatGlossary(entries: GlossaryEntry[], nameStyle: NameStyle): 
 
 export interface SystemOptions {
   nameStyle: NameStyle;
+  /** dialogue (default): NPC speech and subtitles. screen: quest / item / menu text. */
+  mode?: TranslateMode;
+}
+
+function nameRule(nameStyle: NameStyle): string {
+  return nameStyle === "thai"
+    ? "Write character, place and item names in Thai script, following the glossary. For names not in the glossary, transliterate them into Thai script."
+    : "Keep all proper nouns (characters, places, items) in Latin script exactly as written, even inside Thai sentences. Translate everything else.";
 }
 
 /**
@@ -19,11 +27,11 @@ export interface SystemOptions {
  * so the provider's implicit prefix caching can kick in.
  */
 export function buildSystemInstruction(profile: GameProfile, opts: SystemOptions): string {
-  const thai = opts.nameStyle === "thai";
+  return opts.mode === "screen" ? screenInstruction(profile, opts) : dialogueInstruction(profile, opts);
+}
 
-  const nameRule = thai
-    ? "Write character, place and item names in Thai script, following the glossary. For names not in the glossary, transliterate them into Thai script."
-    : "Keep all proper nouns (characters, places, items) in Latin script exactly as written, even inside Thai sentences. Translate everything else.";
+function dialogueInstruction(profile: GameProfile, opts: SystemOptions): string {
+  const thai = opts.nameStyle === "thai";
 
   const characters = profile.characters
     .map((c) => `- ${c.name}${thai ? ` (${c.thaiName})` : ""}: ${c.style}`)
@@ -46,7 +54,7 @@ export function buildSystemInstruction(profile: GameProfile, opts: SystemOptions
       "TH: <the Thai translation>",
       "If there is no dialogue or story text to translate, output exactly: NO_TEXT",
     ].join("\n"),
-    `Proper nouns: ${nameRule}`,
+    `Proper nouns: ${nameRule(opts.nameStyle)}`,
     [
       "Rules:",
       "- Use the recent lines for context. Keep pronouns, tone and terminology consistent. If the current text continues a sentence from the previous box, make the Thai flow on from it.",
@@ -60,17 +68,52 @@ export function buildSystemInstruction(profile: GameProfile, opts: SystemOptions
   return sections.filter(Boolean).join("\n\n");
 }
 
+/** Quest text, item names and properties, menus, tutorials: no speaker, many lines. */
+function screenInstruction(profile: GameProfile, opts: SystemOptions): string {
+  const glossary = formatGlossary(profile.glossary, opts.nameStyle);
+
+  const sections = [
+    `You are a live translator for a player. Game: ${profile.title}.`,
+    profile.summary,
+    [
+      "Task: the input is a game screen showing menu, quest, item, map or tutorial text, for example a quest description, an item's name and properties, or a list of stats.",
+      "Read ALL the visible text and translate it from English into clear, natural Thai for a player who wants to understand it quickly.",
+      "Translate line by line, in the same order, keeping the layout (one output line per source line, blank lines kept).",
+      "Give no explanations, notes or commentary.",
+    ].join(" "),
+    [
+      "Output protocol (exactly this, nothing else):",
+      "SPEAKER: NONE",
+      "EN: <all the English text, transcribed line by line>",
+      "TH: <the Thai translation, line by line, in the same order>",
+      "If there is no text to translate, output exactly: NO_TEXT",
+    ].join("\n"),
+    `Proper nouns: ${nameRule(opts.nameStyle)}`,
+    [
+      "Rules:",
+      "- Keep numbers, stat values, units and button names exactly as shown.",
+      "- Use the glossary for item, stat and quest terms so they stay consistent across screens. Item and quest names not in the glossary: translate the meaning concisely, or transliterate if it is a proper name.",
+      ...profile.rules.map((r) => `- ${r}`),
+    ].join("\n"),
+    glossary ? `Glossary:\n${glossary}` : "",
+  ];
+
+  return sections.filter(Boolean).join("\n\n");
+}
+
 export interface UserPromptInput {
   /** Source text when it is already known (typed or OCR); otherwise an image is attached. */
   text?: string;
   history: Turn[];
+  mode?: TranslateMode;
 }
 
-/** The per-call part of the prompt: recent lines + what to translate now. */
-export function buildUserPrompt({ text, history }: UserPromptInput): string {
+/** The per-call part of the prompt: recent lines (dialogue only) + what to translate now. */
+export function buildUserPrompt({ text, history, mode }: UserPromptInput): string {
+  const screen = mode === "screen";
   const parts: string[] = [];
 
-  if (history.length > 0) {
+  if (!screen && history.length > 0) {
     const lines = history.map((t) => {
       const who = t.speaker ? `${t.speaker}: ` : "";
       return `- ${who}"${t.en}" → ${t.th}`;
@@ -78,11 +121,15 @@ export function buildUserPrompt({ text, history }: UserPromptInput): string {
     parts.push(`Recent lines (oldest first):\n${lines.join("\n")}`);
   }
 
-  parts.push(
-    text !== undefined
-      ? `Translate this source text now:\n${text}`
-      : "Read the dialogue or subtitle text in the attached image and translate it now.",
-  );
+  if (text !== undefined) {
+    parts.push(`Translate this source text now:\n${text}`);
+  } else {
+    parts.push(
+      screen
+        ? "Read all the text on the attached game screen image and translate it now."
+        : "Read the dialogue or subtitle text in the attached image and translate it now.",
+    );
+  }
 
   return parts.join("\n\n");
 }

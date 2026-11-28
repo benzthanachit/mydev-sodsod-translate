@@ -1,6 +1,34 @@
 import { describe, it, expect } from "vitest";
 import { MediaResolution, ThinkingLevel } from "@google/genai";
-import { buildContents, mediaResolutionFor, realtimeHttpOptions, thinkingConfigFor, usageFrom } from "./gemini";
+import {
+  buildContents,
+  mediaResolutionFor,
+  realtimeHttpOptions,
+  requestSettings,
+  thinkingConfigFor,
+  usageFrom,
+} from "./gemini";
+
+describe("requestSettings", () => {
+  const defaults = { maxOutputTokens: 600, mediaResolution: "medium" as const };
+
+  it("uses the client defaults when the request has no overrides", () => {
+    expect(requestSettings({ systemInstruction: "", userPrompt: "" }, defaults)).toEqual(defaults);
+  });
+
+  it("lets a request override both", () => {
+    const r = requestSettings(
+      { systemInstruction: "", userPrompt: "", maxOutputTokens: 1500, mediaResolution: "high" },
+      defaults,
+    );
+    expect(r).toEqual({ maxOutputTokens: 1500, mediaResolution: "high" });
+  });
+
+  it("can override just one", () => {
+    const r = requestSettings({ systemInstruction: "", userPrompt: "", mediaResolution: "low" }, defaults);
+    expect(r).toEqual({ maxOutputTokens: 600, mediaResolution: "low" });
+  });
+});
 
 describe("realtimeHttpOptions", () => {
   it("fails fast instead of the SDK default of 5 retries with up to 60s backoff", () => {

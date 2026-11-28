@@ -31,6 +31,13 @@ describe("BOTW game profile", () => {
     }
   });
 
+  it("covers quest and item-screen vocabulary for the screen mode", () => {
+    const terms = botw.glossary.map((e) => e.term);
+    for (const t of ["Main Quest", "Side Adventure", "Shrine Quest", "Attack", "Durability", "Defense", "Stamina", "Set Bonus"]) {
+      expect(terms, `missing ${t}`).toContain(t);
+    }
+  });
+
   it("has a speech style for each main character", () => {
     const names = botw.characters.map((c) => c.name);
     for (const n of ["Zelda", "Impa", "Purah", "Mipha", "Daruk", "Revali", "Urbosa", "Sidon", "Kass", "Beedle", "Hestu"]) {

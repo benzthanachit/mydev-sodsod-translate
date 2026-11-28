@@ -26,6 +26,18 @@ FAKE_LLM=1 npm run build && FAKE_LLM=1 npm start   # ทดลอง UI ทั�
 
 เปิด http://localhost:8080 (กล้องต้องใช้ HTTPS หรือ localhost) ช่อง "ทดสอบพิมพ์ข้อความ" ใช้ลองคุณภาพการแปลโดยไม่ต้องใช้กล้อง
 
+## โหมดการแปล
+
+| | บทสนทนา (`dialogue`) | ภารกิจ / ไอเทม (`screen`) |
+|---|---|---|
+| ใช้กับ | กล่องข้อความ NPC / ซับไตเติลคัตซีน | คำอธิบายภารกิจ, ชื่อ+คุณสมบัติไอเทม, เมนู, ทิวทอเรียล |
+| การแปล | น้ำเสียงตามตัวละคร + ประวัติ 8 บรรทัด | บรรทัดต่อบรรทัด คงตัวเลข/ค่าสถานะ ใช้ glossary |
+| ภาพ/ผลลัพธ์ | `MEDIA_RESOLUTION` ตามตั้งค่า, output ≤600 token | ความละเอียด high, output ≤1500 token (ช้ากว่า ~2 วิ ต้นทุน ~$0.001/ครั้ง) |
+| ส่งอัตโนมัติ | เปิดเป็นค่าเริ่มต้น | ปิด (กด "แปลเลย") เพราะหน้าจอนิ่งอยู่แล้ว |
+| ประวัติ | ใช้และบันทึก | ไม่ใช้ ไม่บันทึก ไม่ล้างบทสนทนา |
+
+กรอบของแต่ละโหมดถูกจำแยกกัน: ลากมุม/ขอบเพื่อปรับขนาด, ลากข้างในเพื่อย้าย, ลากนอกกรอบเพื่อวาดใหม่, หรือกดปุ่มลัด "แถบล่าง / ใหญ่ / เต็มจอ"
+
 ## ตัวแปร environment
 
 | ชื่อ | ค่าเริ่มต้น | หมายเหตุ |
@@ -43,7 +55,7 @@ FAKE_LLM=1 npm run build && FAKE_LLM=1 npm start   # ทดลอง UI ทั�
 
 ## API
 
-- `POST /api/translate` `{sessionId, image:{mimeType,data(base64)} | text, reset?, nameStyle?}` → SSE `{speaker,en,th,noText,done,usage?}`
+- `POST /api/translate` `{sessionId, image:{mimeType,data(base64)} | text, mode?: "dialogue"|"screen", reset?, nameStyle?}` → SSE `{speaker,en,th,noText,done,usage?}`
 - `POST /api/reset` `{sessionId}` · `GET /api/usage` · `GET /api/health` (ไม่ต้องใช้รหัส)
 
 ## Deploy (Cloud Run)

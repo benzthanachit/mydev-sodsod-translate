@@ -6,7 +6,7 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { BudgetGuard } from "./budget";
 import type { SessionStore } from "./history";
 import { TranslateError, type TranslateRequest, type TranslateUpdate } from "./translator";
-import type { NameStyle } from "./types";
+import type { NameStyle, TranslateMode } from "./types";
 
 export interface AppDeps {
   translator: { translate(req: TranslateRequest, signal?: AbortSignal): AsyncIterable<TranslateUpdate> };
@@ -84,6 +84,12 @@ function parseTranslateRequest(body: unknown, maxImageBytes: number): TranslateR
       throw new HttpError(400, "bad_request", 'nameStyle must be "thai" or "english".');
     }
     req.nameStyle = b.nameStyle as NameStyle;
+  }
+  if (b.mode !== undefined) {
+    if (b.mode !== "dialogue" && b.mode !== "screen") {
+      throw new HttpError(400, "bad_request", 'mode must be "dialogue" or "screen".');
+    }
+    req.mode = b.mode as TranslateMode;
   }
   return req;
 }

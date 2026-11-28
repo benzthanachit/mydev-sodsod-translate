@@ -24,6 +24,19 @@
         <div class="en" id="en"></div>
       </section>
 
+      <section class="modes" role="group" aria-label="โหมดการแปล">
+        <button id="modeDialogue" class="mode active" aria-pressed="true">บทสนทนา</button>
+        <button id="modeScreen" class="mode" aria-pressed="false">ภารกิจ / ไอเทม</button>
+      </section>
+
+      <section class="sizes" role="group" aria-label="ขนาดกรอบ">
+        <span class="sizes-label">ขนาดกรอบ</span>
+        <button data-preset="dialogue">แถบล่าง</button>
+        <button data-preset="screen">ใหญ่</button>
+        <button data-preset="full">เต็มจอ</button>
+      </section>
+      <p class="tip">ลากมุม/ขอบเพื่อปรับขนาด · ลากข้างในเพื่อย้าย · ลากนอกกรอบเพื่อวาดใหม่</p>
+
       <section class="controls">
         <button id="btnCamera" class="primary">เปิดกล้อง</button>
         <label class="switch"><input type="checkbox" id="chkAuto" checked /> อัตโนมัติ</label>

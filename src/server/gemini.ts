@@ -54,6 +54,17 @@ export function realtimeHttpOptions(): HttpOptions {
   };
 }
 
+/** A request may override the client's default output cap and image detail. */
+export function requestSettings(
+  req: LlmRequest,
+  defaults: { maxOutputTokens: number; mediaResolution: MediaResolutionName },
+): { maxOutputTokens: number; mediaResolution: MediaResolutionName } {
+  return {
+    maxOutputTokens: req.maxOutputTokens ?? defaults.maxOutputTokens,
+    mediaResolution: req.mediaResolution ?? defaults.mediaResolution,
+  };
+}
+
 export function buildContents(req: LlmRequest): Content[] {
   const parts: NonNullable<Content["parts"]> = [];
   // Image first, then the instruction: the order Google recommends for vision prompts.
@@ -91,15 +102,19 @@ export class GeminiLlm implements LlmClient {
   }
 
   async *stream(req: LlmRequest, signal?: AbortSignal): AsyncIterable<LlmChunk> {
+    const settings = requestSettings(req, {
+      maxOutputTokens: this.opts.maxOutputTokens ?? 600,
+      mediaResolution: this.opts.mediaResolution,
+    });
     const response = await this.ai.models.generateContentStream({
       model: this.opts.model,
       contents: buildContents(req),
       config: {
         systemInstruction: req.systemInstruction,
         temperature: 0.3,
-        maxOutputTokens: this.opts.maxOutputTokens ?? 600,
+        maxOutputTokens: settings.maxOutputTokens,
         thinkingConfig: thinkingConfigFor(this.opts.model),
-        mediaResolution: mediaResolutionFor(this.opts.mediaResolution),
+        mediaResolution: mediaResolutionFor(settings.mediaResolution),
         abortSignal: signal,
       },
     });

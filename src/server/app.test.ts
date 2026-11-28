@@ -159,6 +159,17 @@ describe("POST /api/translate", () => {
     expect(res.status).toBe(400);
   });
 
+  it("passes the mode through to the translator", async () => {
+    const { app, seen } = setup();
+    await (await post(app, "/api/translate", { sessionId: "a", text: "Hi", mode: "screen" })).text();
+    expect(seen[0]!.mode).toBe("screen");
+  });
+
+  it("400s on an invalid mode", async () => {
+    const { app } = setup();
+    expect((await post(app, "/api/translate", { sessionId: "a", text: "Hi", mode: "poster" })).status).toBe(400);
+  });
+
   it("400s on an invalid nameStyle", async () => {
     const { app } = setup();
     expect((await post(app, "/api/translate", { sessionId: "a", text: "Hi", nameStyle: "x" })).status).toBe(400);

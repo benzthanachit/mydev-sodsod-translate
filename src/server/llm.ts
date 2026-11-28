@@ -1,9 +1,13 @@
+import type { MediaResolutionName } from "./config";
 import type { Usage } from "./types";
 
 export interface LlmRequest {
   systemInstruction: string;
   userPrompt: string;
   image?: { mimeType: string; dataBase64: string };
+  /** Per-request overrides of the client defaults (e.g. long, small-print screens). */
+  maxOutputTokens?: number;
+  mediaResolution?: MediaResolutionName;
 }
 
 export interface LlmChunk {

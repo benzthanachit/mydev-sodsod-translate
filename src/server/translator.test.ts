@@ -146,6 +146,30 @@ describe("Translator.translate", () => {
     expect(usage.outputTokens).toBeGreaterThan(0);
   });
 
+  it("screen mode: uses the screen prompt, no dialogue history, and never records history", async () => {
+    const { translator, calls, sessions } = setup(FULL);
+    await collect(translator.translate({ sessionId: "s", text: "Hi." })); // dialogue: recorded
+    await collect(translator.translate({ sessionId: "s", text: "Attack 12", mode: "screen" }));
+    expect(calls[1]!.systemInstruction).not.toBe(calls[0]!.systemInstruction);
+    expect(calls[1]!.systemInstruction).toContain("SPEAKER: NONE");
+    expect(calls[1]!.userPrompt).not.toContain("Recent lines");
+    expect(sessions.getHistory("s")).toHaveLength(1);
+  });
+
+  it("screen mode: asks for a longer answer at high image detail", async () => {
+    const { translator, calls } = setup(FULL);
+    await collect(translator.translate({ sessionId: "s", text: "Attack 12", mode: "screen" }));
+    expect(calls[0]!.maxOutputTokens).toBeGreaterThanOrEqual(1000);
+    expect(calls[0]!.mediaResolution).toBe("high");
+  });
+
+  it("dialogue mode leaves output limits to the client defaults", async () => {
+    const { translator, calls } = setup(FULL);
+    await collect(translator.translate({ sessionId: "s", text: "Hi." }));
+    expect(calls[0]!.maxOutputTokens).toBeUndefined();
+    expect(calls[0]!.mediaResolution).toBeUndefined();
+  });
+
   it("rejects a request with neither text nor image", async () => {
     const { translator } = setup(FULL);
     await expect(collect(translator.translate({ sessionId: "s" }))).rejects.toMatchObject({ code: "bad_request" });

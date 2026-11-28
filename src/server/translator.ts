@@ -3,7 +3,7 @@ import type { SessionStore } from "./history";
 import type { LlmClient, LlmRequest } from "./llm";
 import { parseModelOutput, type ParsedOutput } from "./parse";
 import { buildSystemInstruction, buildUserPrompt } from "./prompt";
-import type { GameProfile, NameStyle, Usage } from "./types";
+import type { GameProfile, NameStyle, TranslateMode, Usage } from "./types";
 
 export type TranslateErrorCode = "bad_request" | "rate_limited" | "budget_exceeded" | "upstream_error";
 
@@ -27,6 +27,8 @@ export interface TranslateRequest {
   /** Start a fresh conversation (forget earlier lines). */
   reset?: boolean;
   nameStyle?: NameStyle;
+  /** dialogue (default) or screen (quests / item details: many lines, no history). */
+  mode?: TranslateMode;
 }
 
 export interface TranslateUpdate extends ParsedOutput {
@@ -43,6 +45,9 @@ export interface TranslatorDeps {
 }
 
 const IMAGE_TOKEN_GUESS = 1200;
+
+/** Screens hold many small lines: allow a long answer and read the image at high detail. */
+const SCREEN_MAX_OUTPUT_TOKENS = 1500;
 
 export class Translator {
   constructor(private readonly deps: TranslatorDeps) {}
@@ -66,13 +71,17 @@ export class Translator {
     }
     budget.markStart(req.sessionId);
 
-    const history = sessions.getHistory(req.sessionId);
+    // Screen text (quests, items) is not part of the conversation: no history in, none out.
+    const screen = req.mode === "screen";
+    const history = screen ? [] : sessions.getHistory(req.sessionId);
     const llmReq: LlmRequest = {
       systemInstruction: buildSystemInstruction(profile, {
         nameStyle: req.nameStyle ?? this.deps.defaultNameStyle,
+        mode: req.mode,
       }),
-      userPrompt: buildUserPrompt({ text: req.text, history }),
+      userPrompt: buildUserPrompt({ text: req.text, history, mode: req.mode }),
       image: req.image,
+      ...(screen ? { maxOutputTokens: SCREEN_MAX_OUTPUT_TOKENS, mediaResolution: "high" as const } : {}),
     };
 
     let raw = "";
@@ -98,7 +107,7 @@ export class Translator {
     const usage = reported ?? this.estimateUsage(llmReq, raw);
     const costUsd = budget.record(usage);
 
-    if (!final.noText && final.th) {
+    if (!screen && !final.noText && final.th) {
       sessions.addTurn(req.sessionId, {
         speaker: final.speaker,
         en: final.en || req.text || "",

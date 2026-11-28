@@ -1,5 +1,8 @@
 export type NameStyle = "thai" | "english";
 
+/** dialogue: NPC speech and subtitles. screen: quest / item / menu text (many lines, no speaker). */
+export type TranslateMode = "dialogue" | "screen";
+
 /** One translated dialogue box, kept so later boxes stay consistent. */
 export interface Turn {
   speaker?: string;
