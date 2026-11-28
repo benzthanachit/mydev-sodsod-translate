@@ -1,1 +1,67 @@
-# mydev-sodsod-translate
+# sodsod-translate
+
+เว็บแอพเปิดกล้องมือถือส่องจอเกม แล้วแปลบทสนทนาภาษาอังกฤษเป็นภาษาไทย**ตามบริบทของเกม** แบบ realtime ด้วย Gemini
+(เป้าหมายแรก: Zelda: Breath of the Wild)
+
+## วิธีทำงาน
+
+```
+กล้องมือถือ → crop กรอบบทสนทนา (ROI) → เช็กว่าภาพ "เปลี่ยนแล้วนิ่ง" (บนเครื่อง ฟรี)
+   → POST /api/translate (ภาพ JPEG เล็ก) → Cloud Run → Gemini (stream) → ซับไตเติลไทย
+```
+
+- **ไม่ส่งวิดีโอ** ส่งเฉพาะภาพ crop ตอนข้อความหยุดพิมพ์ (`src/web/framediff.ts`) จึงเสียเงินเฉพาะตอนมีบทสนทนาใหม่
+- **แปลตามบริบท** (`src/server/prompt.ts`): system prompt คงที่ (เกม + กฎ + glossary + สไตล์การพูดของตัวละคร) + ประวัติ 8 บรรทัดล่าสุดของบทสนทนา (`history.ts`) ทำให้สรรพนาม/น้ำเสียงต่อเนื่อง
+- **คุมงบ** (`budget.ts`): เพดานค่าใช้จ่ายต่อวัน (เวลาไทย) + rate limit ต่อ session + ปิด thinking + จำกัด output token
+
+ข้อมูลเกมอยู่ที่ [`src/server/game/botw.ts`](src/server/game/botw.ts) แก้ glossary / สไตล์ตัวละครได้ตรงนั้น โมเดลทำตามรายการนี้
+
+## รันในเครื่อง
+
+```bash
+npm install
+npm test                      # 150+ tests
+FAKE_LLM=1 npm run build && FAKE_LLM=1 npm start   # ทดลอง UI ทั้งระบบโดยไม่ต้องมี credentials
+```
+
+เปิด http://localhost:8080 (กล้องต้องใช้ HTTPS หรือ localhost) ช่อง "ทดสอบพิมพ์ข้อความ" ใช้ลองคุณภาพการแปลโดยไม่ต้องใช้กล้อง
+
+## ตัวแปร environment
+
+| ชื่อ | ค่าเริ่มต้น | หมายเหตุ |
+|---|---|---|
+| `APP_SECRET` | – | รหัสที่หน้าเว็บต้องส่ง (`x-app-secret`) **บังคับบน Cloud Run** |
+| `GEMINI_MODEL` | `gemini-3.1-flash-lite` | ดูผลทดสอบด้านล่าง |
+| `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION` | – / `global` | ใช้ Vertex AI ผ่าน service account ของ Cloud Run (ไม่ต้องมี API key) |
+| `GEMINI_API_KEY` | – | ถ้าตั้ง จะใช้ Gemini API key แทน Vertex |
+| `DAILY_BUDGET_USD` | `1` | เพดานต่อวัน (เก็บใน RAM จึงใช้ `--max-instances 1`) |
+| `MIN_INTERVAL_MS` | `800` | ระยะห่างต่ำสุดระหว่างการเรียกของ session เดียวกัน |
+| `MEDIA_RESOLUTION` | `medium` | `low`/`medium`/`high` ยิ่งสูงยิ่งอ่านตัวเล็กได้ดี แต่กิน token |
+| `NAME_STYLE` | `thai` | `thai` ทับศัพท์ไทย / `english` คงชื่อภาษาอังกฤษ |
+| `PRICE_INPUT_PER_M` / `PRICE_OUTPUT_PER_M` | `0.30` / `2.50` | ใช้คำนวณเพดาน (ตั้งสูงกว่าจริงเล็กน้อยโดยตั้งใจ) |
+| `MAX_TURNS`, `SESSION_IDLE_MS` | `8`, `90000` | ความยาวประวัติบทสนทนา / เวลาที่ถือว่าเริ่มบทสนทนาใหม่ |
+
+## API
+
+- `POST /api/translate` `{sessionId, image:{mimeType,data(base64)} | text, reset?, nameStyle?}` → SSE `{speaker,en,th,noText,done,usage?}`
+- `POST /api/reset` `{sessionId}` · `GET /api/usage` · `GET /api/health` (ไม่ต้องใช้รหัส)
+
+## Deploy (Cloud Run)
+
+```bash
+gcloud run deploy sodsod-translate --source . --region asia-southeast1 \
+  --allow-unauthenticated --max-instances 1 --cpu-boost \
+  --env-vars-file .env.production.local   # ไฟล์ YAML ที่ gitignore ไว้ มี APP_SECRET ฯลฯ
+```
+
+## ผลทดสอบโมเดล (Vertex, 2026-11-28)
+
+`gemini-2.5-flash-lite` **ไม่มีแล้ว (404)**. ใช้ได้: `gemini-3.1-flash-lite`, `gemini-3.5-flash-lite`, `gemini-3.5-flash`.
+บรรทัดทดสอบ BOTW (Revali/Impa/Kass/Beedle) ทั้งโหมดข้อความและภาพ: `3.1-flash-lite` ทำตามสไตล์ตัวละครดีที่สุดและถูกสุด (~1.2 วิ ต่อครั้ง, ~1.8k input token ส่วนใหญ่คือ system prompt) `3.5-flash-lite` เริ่มหลุดน้ำเสียงบางบรรทัด
+
+## ต่อยอด
+
+- ทดสอบกับกล้อง/จอจริงเพื่อจูน `stableMs`, ความไว, `MEDIA_RESOLUTION`
+- ถ้า latency ยังไม่พอ: ทำ APK เนทีฟ (CameraX + ML Kit OCR) ส่งเฉพาะข้อความ และตัด glossary เฉพาะคำที่เจอใน prompt
+- ตัด system prompt ให้สั้นลง / ตรวจว่า implicit caching ทำงานหรือไม่ (ตอนนี้ input ~1.8k token ต่อครั้ง)
+- โหมดเมนู/ป้าย (ทั้งจอ), ปุ่มแก้คำลง glossary, ติดตั้งเป็น PWA

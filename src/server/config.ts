@@ -28,7 +28,12 @@ export type MediaResolutionName = "low" | "medium" | "high";
 
 type Env = Record<string, string | undefined>;
 
-export const DEFAULT_MODEL = "gemini-2.5-flash-lite";
+/**
+ * Verified on Vertex (global endpoint) on 2026-11-28: gemini-3.1-flash-lite, gemini-3.5-flash-lite
+ * and gemini-3.5-flash exist; gemini-2.5-flash-lite no longer does (404).
+ * 3.1-flash-lite followed the per-character speech styles best in our BOTW test lines.
+ */
+export const DEFAULT_MODEL = "gemini-3.1-flash-lite";
 
 function num(env: Env, name: string, fallback: number, opts: { min?: number; integer?: boolean } = {}): number {
   const raw = env[name];
