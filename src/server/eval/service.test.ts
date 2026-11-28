@@ -23,9 +23,9 @@ const BASELINE_RAW = "SPEAKER: Impa\nEN: The Korok hides here.\nTH: โคร็
 const JUDGE_OK =
   '{"A":{"accuracy":4,"fluency":4,"voice":3,"glossary":5},"B":{"accuracy":5,"fluency":5,"voice":4,"glossary":5},"comment":"B is smoother"}';
 
-const withExamples: GameProfile = {
+const withReference: GameProfile = {
   ...profile,
-  examples: [{ speaker: "Impa", en: "Sit down.", th: "นั่งก่อนเถิด" }],
+  reference: { lore: "A short background.", names: [{ term: "Kilton", thai: "คิลตัน" }] },
 };
 
 function setup(
@@ -78,16 +78,16 @@ describe("EvalService.pack", () => {
   });
 
   it("keeps the pasted 'full' prompt free of the cached examples (smaller for phones)", () => {
-    const { svc } = setup({ profile: withExamples });
-    expect(svc.pack("full")[0]!.prompt).not.toContain("Examples of the expected voice");
+    const { svc } = setup({ profile: withReference });
+    expect(svc.pack("full")[0]!.prompt).not.toContain("Additional names");
   });
 
   it("gives Gemini the app's real prompt for the baseline, examples and caching included", async () => {
-    const { svc, calls } = setup({ profile: withExamples });
+    const { svc, calls } = setup({ profile: withReference });
     await svc.score({ caseId: "impa-1", variant: "full", output: "ก", judge: false });
-    expect(calls[0]!.systemInstruction).toContain("Examples of the expected voice");
+    expect(calls[0]!.systemInstruction).toContain("Additional names");
     expect(calls[0]!.cacheSystemInstruction).toBe(true);
-    expect(calls[0]!.fallbackSystemInstruction).not.toContain("Examples of the expected voice");
+    expect(calls[0]!.fallbackSystemInstruction).not.toContain("Additional names");
   });
 
   it("uses the screen prompt for screen cases", () => {

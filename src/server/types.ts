@@ -48,8 +48,16 @@ export interface GameProfile {
   glossary: GlossaryEntry[];
   characters: CharacterNote[];
   /**
-   * Few-shot examples of in-character Thai. They are only sent as part of the cached prompt
-   * (cached tokens are billed at a fraction of normal input), never in the plain fallback.
+   * Worked examples of in-character Thai, used ONLY in the compact prompt for small on-device
+   * models. They are deliberately not sent to Gemini: in a blind A/B they made its Thai stilted
+   * (the model imitated the examples instead of translating naturally).
    */
   examples?: StyleExample[];
+  /**
+   * Plain background knowledge for the cached part of the Gemini dialogue prompt. It exists to
+   * lift the prompt above the provider's 4096-token cache minimum (cached tokens cost ~10%) and is
+   * useful on its own: it fixes the Thai spelling of many more names. It must not contain
+   * style demonstrations.
+   */
+  reference?: { lore: string; names: GlossaryEntry[] };
 }

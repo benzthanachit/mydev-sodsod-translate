@@ -15,9 +15,9 @@ const profile: GameProfile = {
 
 const pricing = { inputPerMillion: 0.3, outputPerMillion: 2.5 };
 
-const withExamples: GameProfile = {
+const withReference: GameProfile = {
   ...profile,
-  examples: [{ speaker: "Impa", en: "Sit down.", th: "นั่งก่อนเถิด" }],
+  reference: { lore: "A short background.", names: [{ term: "Kilton", thai: "คิลตัน" }] },
 };
 
 function setup(
@@ -169,12 +169,12 @@ describe("Translator.translate", () => {
   });
 
   it("dialogue: asks for the cached prompt (with examples) and carries a plain fallback", async () => {
-    const { translator, calls } = setup(FULL, { profile: withExamples });
+    const { translator, calls } = setup(FULL, { profile: withReference });
     await collect(translator.translate({ sessionId: "s", text: "Hi." }));
     expect(calls[0]!.cacheSystemInstruction).toBe(true);
-    expect(calls[0]!.systemInstruction).toContain("Examples of the expected voice");
+    expect(calls[0]!.systemInstruction).toContain("Additional names");
     expect(calls[0]!.fallbackSystemInstruction).toBeDefined();
-    expect(calls[0]!.fallbackSystemInstruction).not.toContain("Examples of the expected voice");
+    expect(calls[0]!.fallbackSystemInstruction).not.toContain("Additional names");
   });
 
   it("does not ask for caching without examples, in screen mode, or with english names", async () => {
@@ -182,12 +182,12 @@ describe("Translator.translate", () => {
     await collect(plain.translator.translate({ sessionId: "s", text: "Hi." }));
     expect(plain.calls[0]!.cacheSystemInstruction).toBeFalsy();
 
-    const screen = setup(FULL, { profile: withExamples });
+    const screen = setup(FULL, { profile: withReference });
     await collect(screen.translator.translate({ sessionId: "s", text: "Attack 5", mode: "screen" }));
     expect(screen.calls[0]!.cacheSystemInstruction).toBeFalsy();
-    expect(screen.calls[0]!.systemInstruction).not.toContain("Examples of the expected voice");
+    expect(screen.calls[0]!.systemInstruction).not.toContain("Additional names");
 
-    const eng = setup(FULL, { profile: withExamples });
+    const eng = setup(FULL, { profile: withReference });
     await collect(eng.translator.translate({ sessionId: "s", text: "Hi.", nameStyle: "english" }));
     expect(eng.calls[0]!.cacheSystemInstruction).toBeFalsy();
   });

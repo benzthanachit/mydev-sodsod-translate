@@ -5,16 +5,29 @@ import { checkOutput } from "../eval/check";
 import { buildSystemPrompts } from "../prompt";
 
 const examples = botw.examples ?? [];
+/**
+ * Measured with Vertex countTokens on 2026-11-28: 13,225 chars = 4,383 tokens (3.02 chars/token).
+ * 12,800 chars is about 4,240 tokens: a warning before the prompt drops under the 4,096 minimum.
+ */
+const MIN_CACHEABLE_CHARS = 12_800;
 
 describe("BOTW style examples", () => {
-  it("has plenty of examples (they also make the cached prompt big enough to cache)", () => {
+  it("has plenty of examples (used in the compact prompt for small on-device models)", () => {
     expect(examples.length).toBeGreaterThanOrEqual(45);
   });
 
+  it("never adds a name the English does not contain (models copy that habit)", () => {
+    for (const e of examples) {
+      if (e.th.includes("ลิงก์")) expect(e.en, `"${e.th}" adds Link`).toContain("Link");
+    }
+  });
+
   it("keeps the cacheable dialogue prompt above Vertex's 4096-token cache minimum", () => {
-    // Measured on 2026-11-28 with countTokens: 14,636 chars = 4,675 tokens (about 3.1 chars/token).
-    // 13,500 chars (~4,300 tokens) is an early warning before anyone trims it below the limit.
-    expect(buildSystemPrompts(botw, { nameStyle: "thai", mode: "dialogue" }).system.length).toBeGreaterThanOrEqual(13_500);
+    // Early warning only: measure with countTokens (README) after changing the reference notes.
+    // Chars per token vary with the Thai/English mix, so this is a loose lower bound.
+    const s = buildSystemPrompts(botw, { nameStyle: "thai", mode: "dialogue" });
+    expect(s.cacheable).toBe(true);
+    expect(s.system.length).toBeGreaterThanOrEqual(MIN_CACHEABLE_CHARS);
   });
 
   it("only uses speakers that exist in the profile", () => {
@@ -67,5 +80,36 @@ describe("BOTW style examples", () => {
       expect(seen.has(e.en), `duplicate ${e.en}`).toBe(false);
       seen.add(e.en);
     }
+  });
+});
+
+describe("BOTW reference notes (the cached part of the dialogue prompt)", () => {
+  const ref = botw.reference;
+
+  it("has background text and a long list of extra names", () => {
+    expect(ref?.lore.length ?? 0).toBeGreaterThan(600);
+    expect(ref?.names.length ?? 0).toBeGreaterThanOrEqual(100);
+  });
+
+  it("has well-formed names with Thai renderings", () => {
+    for (const n of ref?.names ?? []) {
+      expect(n.term.trim()).not.toBe("");
+      expect(n.thai.trim()).not.toBe("");
+    }
+  });
+
+  it("does not repeat a term, or restate a term from the main glossary", () => {
+    const main = new Set(botw.glossary.map((e) => e.term.toLowerCase()));
+    const seen = new Set<string>();
+    for (const n of ref?.names ?? []) {
+      const k = n.term.toLowerCase();
+      expect(main.has(k), `${n.term} is already in the main glossary`).toBe(false);
+      expect(seen.has(k), `duplicate ${n.term}`).toBe(false);
+      seen.add(k);
+    }
+  });
+
+  it("is plain information, not style demonstrations", () => {
+    expect(ref?.lore ?? "").not.toMatch(/→/);
   });
 });

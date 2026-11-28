@@ -186,9 +186,9 @@ export const botw: GameProfile = {
   ],
 
   /**
-   * Few-shot examples written for this project (not game text). They teach register and pronouns
-   * more reliably than descriptions do, and live in the cached part of the prompt, where their
-   * tokens cost about a tenth of normal input. Every example must pass the eval rule checker.
+   * Worked examples written for this project (not game text), used only in the compact prompt for
+   * small on-device models. They are NOT sent to Gemini: in a blind A/B they made its Thai stilted.
+   * Every example must pass the eval rule checker and must not add words the English lacks.
    */
   examples: [
     // Zelda
@@ -197,7 +197,7 @@ export const botw: GameProfile = {
     { speaker: "Zelda", en: "The Divine Beasts are not weapons. They are promises, and promises should never be broken.", th: "อสูรศักดิ์สิทธิ์ไม่ใช่อาวุธ แต่เป็นคำสัญญา และคำสัญญาไม่ควรถูกทำลายเลยนะ" },
     { speaker: "Zelda", en: "Do not look at me like that. I am perfectly capable of climbing a wall on my own.", th: "อย่ามองฉันแบบนั้นสิ ฉันปีนกำแพงเองได้สบายอยู่แล้ว" },
     // Impa
-    { speaker: "Impa", en: "Sit, young one. The tea is hot, and the road to the north is cold.", th: "นั่งก่อนสิ ท่านลิงก์ ชายังร้อนอยู่ ส่วนทางขึ้นเหนือนั้นหนาวนัก" },
+    { speaker: "Impa", en: "Sit, young one. The tea is hot, and the road to the north is cold.", th: "นั่งก่อนเถิด ชายังร้อนอยู่ ส่วนทางขึ้นเหนือนั้นหนาวนัก" },
     { speaker: "Impa", en: "Our village has kept this secret for a hundred years. I would not entrust it to just anyone.", th: "หมู่บ้านของข้าเก็บความลับนี้มาร้อยปีแล้ว ข้าจะไม่ฝากมันไว้กับใครง่ายๆ หรอก" },
     { speaker: "Impa", en: "Rest well tonight. Tomorrow, you will need every ounce of the courage you carry.", th: "คืนนี้จงพักผ่อนให้เต็มที่ พรุ่งนี้ท่านจะต้องใช้ความกล้าหาญทั้งหมดที่ท่านมี" },
     { speaker: "Impa", en: "The Guardians do not forget. Neither, I fear, does the Calamity.", th: "การ์เดียนไม่เคยลืม และข้าเกรงว่าหายนะก็เช่นกัน" },
@@ -258,4 +258,185 @@ export const botw: GameProfile = {
     { en: "Hey! Over here!", th: "เฮ้! ทางนี้!" },
     { en: "That will be 30 Rupees. Thank you!", th: "ทั้งหมด 30 รูปี ขอบคุณจ้ะ!" },
   ],
+
+  /**
+   * Cached background for the Gemini dialogue prompt. The Thai renderings are our own consistent
+   * transliterations (BOTW has no official Thai release): edit freely, the model follows them.
+   */
+  reference: {
+    lore:
+      "Hyrule was nearly destroyed a hundred years ago by Calamity Ganon, an ancient evil that awoke beneath Hyrule Castle. " +
+      "The Sheikah built the Guardians and four Divine Beasts to stop it, and each Divine Beast was piloted by a Champion: " +
+      "Mipha of the Zora, Daruk of the Gorons, Revali of the Rito and Urbosa of the Gerudo. Ganon seized the machines and the kingdom fell. " +
+      "Princess Zelda, whose sealing power awoke too late, has held Ganon at bay inside Hyrule Castle ever since, while her appointed knight Link " +
+      "slept and healed in the Shrine of Resurrection. " +
+      "Link wakes with no memory of who he was. He is guided by a mysterious Old Man (the spirit of King Rhoam, Zelda's father), then by Impa, the elder of Kakariko Village, " +
+      "and by her younger sister Purah, who runs the Hateno Ancient Tech Lab. Piece by piece he recovers his memories, frees the four Divine Beasts and confronts Calamity Ganon. " +
+      "The land is divided into regions, each with its own people and customs: Hebra, Tabantha, Akkala, Eldin, Lanayru, Faron, Necluda, Gerudo and Central Hyrule. " +
+      "Who is who: King Rhoam is Zelda's father. Impa and Purah are sisters, and Paya is Impa's granddaughter. Robbie runs the Akkala Ancient Tech Lab. " +
+      "Prince Sidon is Mipha's younger brother, and King Dorephan is their father. Riju is the young chief of the Gerudo and Urbosa's successor. " +
+      "Yunobo, a young Goron, is a descendant of Daruk. Teba is a Rito warrior and Tulin's father, and Kaneli is the elder of Rito Village. " +
+      "Kass is a wandering Rito bard, Beedle a traveling merchant, and Kilton runs a monster-part shop called Fang and Bone. " +
+      "Master Kohga leads the Yiga Clan, assassins who serve Ganon. Hestu is a large Korok who hands out inventory upgrades in return for Korok Seeds. " +
+      "The Great Deku Tree watches over the Korok Forest. Zelda's journals and Link's recovered memories fill in the story of the Calamity a hundred years ago. " +
+      "The mood is a quiet, wistful journey through a beautiful ruined world, lightened by warm and funny side characters. Link never speaks.",
+    names: [
+      // Places and regions
+      { term: "Hyrule Field", thai: "ทุ่งไฮรูล" },
+      { term: "Central Hyrule", thai: "ไฮรูลตอนกลาง" },
+      { term: "Dueling Peaks", thai: "ยอดเขาดวล" },
+      { term: "Lost Woods", thai: "ป่าที่สาบสูญ" },
+      { term: "Korok Forest", thai: "ป่าโคร็อก" },
+      { term: "Gerudo Desert", thai: "ทะเลทรายเกอรูโด" },
+      { term: "Gerudo Highlands", thai: "ที่ราบสูงเกอรูโด" },
+      { term: "Gerudo Canyon", thai: "หุบเขาเกอรูโด" },
+      { term: "Hebra Mountains", thai: "เทือกเขาเฮบรา" },
+      { term: "Tabantha Frontier", thai: "ชายแดนทาบันธา" },
+      { term: "Akkala Citadel", thai: "ป้อมอักกาลา" },
+      { term: "Lurelin Village", thai: "หมู่บ้านลูเรลิน" },
+      { term: "Kara Kara Bazaar", thai: "ตลาดคาราคารา" },
+      { term: "Tarrey Town", thai: "เมืองแทร์รี" },
+      { term: "Mount Lanayru", thai: "ภูเขาลานายรู" },
+      { term: "Eldin Mountains", thai: "เทือกเขาเอลดิน" },
+      { term: "Lanayru", thai: "ลานายรู" },
+      { term: "Faron", thai: "ฟารอน" },
+      { term: "Necluda", thai: "เนคลูดา" },
+      { term: "Akkala", thai: "อักกาลา" },
+      { term: "Hebra", thai: "เฮบรา" },
+      { term: "Tabantha", thai: "ทาบันธา" },
+      { term: "Eldin", thai: "เอลดิน" },
+      { term: "Eventide Island", thai: "เกาะอีฟเวนไทด์" },
+      { term: "Spring of Wisdom", thai: "น้ำพุแห่งปัญญา" },
+      { term: "Spring of Courage", thai: "น้ำพุแห่งความกล้าหาญ" },
+      { term: "Spring of Power", thai: "น้ำพุแห่งพลัง" },
+      { term: "Thyplo Ruins", thai: "ซากปรักหักพังไทโฟล" },
+      { term: "Tanagar Canyon", thai: "หุบเขาทานาการ์" },
+      { term: "Lake Floria", thai: "ทะเลสาบฟลอเรีย" },
+      { term: "Lake Kolomo", thai: "ทะเลสาบโคโลโม" },
+      { term: "Hickaly Woods", thai: "ป่าฮิคาลี" },
+      { term: "Hyrule Ridge", thai: "สันเขาไฮรูล" },
+      { term: "Great Hyrule Forest", thai: "ป่าใหญ่ไฮรูล" },
+      { term: "Bridge of Eldin", thai: "สะพานเอลดิน" },
+      { term: "Bridge of Hylia", thai: "สะพานไฮเลีย" },
+      { term: "Great Fairy Fountain", thai: "น้ำพุนางฟ้าผู้ยิ่งใหญ่" },
+      { term: "Hylia River", thai: "แม่น้ำไฮเลีย" },
+      { term: "Zora River", thai: "แม่น้ำโซรา" },
+      { term: "Akkala Ancient Tech Lab", thai: "ห้องทดลองเทคโนโลยีโบราณอักกาลา" },
+      { term: "Hateno Ancient Tech Lab", thai: "ห้องทดลองเทคโนโลยีโบราณฮาเทโนะ" },
+      { term: "Fang and Bone", thai: "ร้านเขี้ยวและกระดูก", note: "Kilton's monster-part shop" },
+      // People
+      { term: "Kilton", thai: "คิลตัน" },
+      { term: "Riju", thai: "ริจู", note: "Gerudo chief" },
+      { term: "Teba", thai: "เทบา", note: "Rito warrior" },
+      { term: "Tulin", thai: "ทูลิน", note: "young Rito" },
+      { term: "Kaneli", thai: "คาเนลี", note: "Rito elder" },
+      { term: "King Dorephan", thai: "กษัตริย์โดเรฟาน", note: "Zora king" },
+      { term: "Yunobo", thai: "ยูโนโบ", note: "young Goron" },
+      { term: "Bludo", thai: "บลูโด", note: "Goron chief" },
+      { term: "Master Kohga", thai: "มาสเตอร์โคกะ", note: "Yiga Clan leader" },
+      { term: "Hudson", thai: "ฮัดสัน" },
+      { term: "Rosa", thai: "โรซา" },
+      { term: "Rhondson", thai: "รอนด์สัน" },
+      { term: "Karson", thai: "คาร์สัน" },
+      { term: "Bolson", thai: "โบลสัน" },
+      { term: "Fyson", thai: "ไฟสัน" },
+      { term: "Gaddison", thai: "แกดดิสัน" },
+      { term: "Old Man", thai: "ชายชราปริศนา", note: "spirit of King Rhoam" },
+      { term: "Rhoam Bosphoramus Hyrule", thai: "โรม บอสโฟราเมส ไฮรูล" },
+      // Enemies and creatures
+      { term: "Guardian Stalker", thai: "การ์เดียนสตอล์กเกอร์" },
+      { term: "Guardian Scout", thai: "การ์เดียนสเกาต์" },
+      { term: "Guardian Skywatcher", thai: "การ์เดียนสกายวอตเชอร์" },
+      { term: "Decayed Guardian", thai: "การ์เดียนผุพัง" },
+      { term: "Stalnox", thai: "สตอลน็อกซ์" },
+      { term: "Stalkoblin", thai: "สตัลโคบลิน" },
+      { term: "Molduga", thai: "มอลดูกา" },
+      { term: "Keese", thai: "คีส" },
+      { term: "Chuchu", thai: "ชูชู" },
+      { term: "Wizzrobe", thai: "วิซโรบ" },
+      { term: "Yiga Footsoldier", thai: "ทหารราบยีกะ" },
+      { term: "Yiga Blademaster", thai: "จอมดาบยีกะ" },
+      { term: "Windblight Ganon", thai: "กานอนแห่งสายลม" },
+      { term: "Waterblight Ganon", thai: "กานอนแห่งสายน้ำ" },
+      { term: "Fireblight Ganon", thai: "กานอนแห่งเปลวไฟ" },
+      { term: "Thunderblight Ganon", thai: "กานอนแห่งสายฟ้า" },
+      { term: "Dinraal", thai: "ดินราล", note: "fire dragon" },
+      { term: "Naydra", thai: "เนย์ดรา", note: "ice dragon" },
+      { term: "Farosh", thai: "ฟาโรช", note: "lightning dragon" },
+      { term: "Sand Seal", thai: "แมวน้ำทราย" },
+      { term: "Silver Bokoblin", thai: "โบโคบลินเงิน" },
+      { term: "Silver Moblin", thai: "โมบลินเงิน" },
+      { term: "Silver Lizalfos", thai: "ลิซาลฟอสเงิน" },
+      { term: "Silver Lynel", thai: "ไลเนลเงิน" },
+      { term: "Stone Talus", thai: "ทาลัสหิน" },
+      { term: "Frost Talus", thai: "ทาลัสน้ำแข็ง" },
+      { term: "Igneo Talus", thai: "ทาลัสลาวา" },
+      { term: "Ice Keese", thai: "คีสน้ำแข็ง" },
+      { term: "Fire Keese", thai: "คีสไฟ" },
+      { term: "Electric Keese", thai: "คีสไฟฟ้า" },
+      // Gear, items and food
+      { term: "Paraglider", thai: "ร่มร่อน" },
+      { term: "Epona", thai: "เอโปนา", note: "a horse" },
+      { term: "Stable", thai: "คอกม้า" },
+      { term: "Rune", thai: "รูน", note: "Sheikah Slate ability" },
+      { term: "Camera", thai: "กล้อง", note: "Sheikah Slate camera" },
+      { term: "Hestu's Gift", thai: "ของขวัญของเฮสตุ" },
+      { term: "Sheikah Sensor", thai: "เซนเซอร์ชีคาห์" },
+      { term: "Korok Mask", thai: "หน้ากากโคร็อก" },
+      { term: "Ancient Arrow", thai: "ลูกธนูโบราณ" },
+      { term: "Ancient Core", thai: "แกนโบราณ" },
+      { term: "Ancient Screw", thai: "สกรูโบราณ" },
+      { term: "Ancient Spring", thai: "สปริงโบราณ" },
+      { term: "Ancient Gear", thai: "เฟืองโบราณ" },
+      { term: "Ancient Shaft", thai: "เพลาโบราณ" },
+      { term: "Cooking Pot", thai: "หม้อทำอาหาร" },
+      { term: "Fire Arrow", thai: "ลูกธนูไฟ" },
+      { term: "Ice Arrow", thai: "ลูกธนูน้ำแข็ง" },
+      { term: "Shock Arrow", thai: "ลูกธนูฟ้าผ่า" },
+      { term: "Bomb Arrow", thai: "ลูกธนูระเบิด" },
+      { term: "Boomerang", thai: "บูมเมอแรง" },
+      { term: "Traveler's Sword", thai: "ดาบนักเดินทาง" },
+      { term: "Lightscale Trident", thai: "ตรีศูลเกล็ดแสง" },
+      { term: "Hylian Hood", thai: "ฮู้ดไฮลิน" },
+      { term: "Hylian Tunic", thai: "เสื้อคลุมไฮลิน" },
+      { term: "Hylian Trousers", thai: "กางเกงไฮลิน" },
+      { term: "Climbing Gear", thai: "ชุดไต่เขา" },
+      { term: "Snowquill Set", thai: "ชุดสโนว์ควิล" },
+      { term: "Flamebreaker Armor", thai: "ชุดเกราะกันไฟ" },
+      { term: "Stealth Set", thai: "ชุดพรางตัว" },
+      { term: "Rubber Armor", thai: "ชุดเกราะยาง" },
+      { term: "Champion's Tunic", thai: "เสื้อคลุมแชมเปี้ยน" },
+      { term: "Tunic of the Wild", thai: "เสื้อคลุมแห่งป่า" },
+      { term: "Hearty Radish", thai: "หัวไชเท้าเสริมหัวใจ" },
+      { term: "Hylian Shroom", thai: "เห็ดไฮลิน" },
+      { term: "Hyrule Herb", thai: "สมุนไพรไฮรูล" },
+      { term: "Hyrule Bass", thai: "ปลากะพงไฮรูล" },
+      { term: "Hylian Rice", thai: "ข้าวไฮลิน" },
+      { term: "Tabantha Wheat", thai: "ข้าวสาลีทาบันธา" },
+      { term: "Rock Salt", thai: "เกลือหิน" },
+      { term: "Goat Butter", thai: "เนยแพะ" },
+      { term: "Cane Sugar", thai: "น้ำตาลอ้อย" },
+      { term: "Raw Meat", thai: "เนื้อดิบ" },
+      { term: "Raw Gourmet Meat", thai: "เนื้อชั้นเลิศดิบ" },
+      { term: "Bokoblin Horn", thai: "เขาโบโคบลิน" },
+      { term: "Lizalfos Tail", thai: "หางลิซาลฟอส" },
+      { term: "Elixir", thai: "ยาโอสถ" },
+      { term: "Fairy", thai: "นางฟ้า" },
+      // Titles, events and concepts
+      { term: "Blood Moon", thai: "จันทร์เลือด" },
+      { term: "Great Calamity", thai: "มหาหายนะ" },
+      { term: "Calamity", thai: "หายนะ" },
+      { term: "Champion's Ballad", thai: "บัลลาดแห่งแชมเปี้ยน" },
+      { term: "Trial of the Sword", thai: "บททดสอบแห่งดาบ" },
+      { term: "Royal Family", thai: "ราชวงศ์ไฮรูล" },
+      { term: "Royal Guard", thai: "ทหารองครักษ์หลวง" },
+      { term: "Hylian Knight", thai: "อัศวินไฮลิน" },
+      { term: "Sheikah Monk", thai: "นักบวชชีคาห์" },
+      { term: "Princess", thai: "เจ้าหญิง" },
+      { term: "Prince", thai: "เจ้าชาย" },
+      { term: "King", thai: "กษัตริย์" },
+      { term: "Elder", thai: "ผู้อาวุโส" },
+      { term: "Chief", thai: "ผู้นำเผ่า" },
+    ],
+  },
 };

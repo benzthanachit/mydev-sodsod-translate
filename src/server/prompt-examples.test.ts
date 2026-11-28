@@ -19,50 +19,65 @@ const profile: GameProfile = {
     { speaker: "Revali", en: "Tch.", th: "ชิ" },
     { en: "Press A.", th: "กด A" },
   ],
+  reference: {
+    lore: "Link sleeps for a hundred years and wakes to a ruined kingdom.",
+    names: [
+      { term: "Dueling Peaks", thai: "ยอดเขาดวล" },
+      { term: "Kilton", thai: "คิลตัน", note: "monster-part shop owner" },
+    ],
+  },
 };
 
-describe("buildSystemInstruction with examples", () => {
-  it("leaves examples out by default", () => {
+describe("buildSystemInstruction with reference notes", () => {
+  it("leaves the reference out by default", () => {
     const s = buildSystemInstruction(profile, { nameStyle: "thai" });
-    expect(s).not.toContain("Examples of the expected voice");
+    expect(s).not.toContain("Additional names");
+    expect(s).not.toContain("ยอดเขาดวล");
+  });
+
+  it("adds the background and the extra names when asked", () => {
+    const s = buildSystemInstruction(profile, { nameStyle: "thai", withReference: true });
+    expect(s).toContain("Background");
+    expect(s).toContain("Link sleeps for a hundred years");
+    expect(s).toContain("Additional names");
+    expect(s).toContain("- Dueling Peaks → ยอดเขาดวล");
+    expect(s).toContain("- Kilton → คิลตัน (monster-part shop owner)");
+  });
+
+  it("does not put style examples in the main prompt (they made the Thai stilted)", () => {
+    const s = buildSystemInstruction(profile, { nameStyle: "thai", withReference: true });
     expect(s).not.toContain("นั่งก่อนเถิด");
+    expect(s).not.toContain("Examples of the expected voice");
   });
 
-  it("adds speaker-labelled and unlabelled examples when asked", () => {
-    const s = buildSystemInstruction(profile, { nameStyle: "thai", withExamples: true });
-    expect(s).toContain("Examples of the expected voice");
-    expect(s).toContain('- Impa: "Sit down." → นั่งก่อนเถิด');
-    expect(s).toContain('- "Press A." → กด A');
-  });
-
-  it("puts the examples after the characters so the stable part stays a shared prefix", () => {
+  it("appends after the plain prompt so the stable part stays a shared prefix", () => {
     const base = buildSystemInstruction(profile, { nameStyle: "thai" });
-    const withEx = buildSystemInstruction(profile, { nameStyle: "thai", withExamples: true });
-    expect(withEx.startsWith(base)).toBe(true);
+    const withRef = buildSystemInstruction(profile, { nameStyle: "thai", withReference: true });
+    expect(withRef.startsWith(base)).toBe(true);
   });
 
-  it("skips examples in english name style (they use Thai-script names)", () => {
-    const s = buildSystemInstruction(profile, { nameStyle: "english", withExamples: true });
-    expect(s).not.toContain("Examples of the expected voice");
+  it("skips the reference in english name style (the names are Thai renderings)", () => {
+    const s = buildSystemInstruction(profile, { nameStyle: "english", withReference: true });
+    expect(s).not.toContain("Additional names");
   });
 
-  it("never adds dialogue examples to screen mode", () => {
-    const s = buildSystemInstruction(profile, { nameStyle: "thai", mode: "screen", withExamples: true });
-    expect(s).not.toContain("Examples of the expected voice");
+  it("never adds it to screen mode", () => {
+    const s = buildSystemInstruction(profile, { nameStyle: "thai", mode: "screen", withReference: true });
+    expect(s).not.toContain("Additional names");
   });
 });
 
 describe("buildSystemPrompts", () => {
-  it("dialogue: a cacheable prompt with examples plus a smaller fallback without them", () => {
+  it("dialogue: a cacheable prompt with the reference plus a smaller fallback without it", () => {
     const p = buildSystemPrompts(profile, { nameStyle: "thai", mode: "dialogue" });
     expect(p.cacheable).toBe(true);
-    expect(p.system).toContain("Examples of the expected voice");
+    expect(p.system).toContain("Additional names");
     expect(p.fallback).toBeDefined();
-    expect(p.fallback).not.toContain("Examples of the expected voice");
+    expect(p.fallback).not.toContain("Additional names");
     expect(p.fallback!.length).toBeLessThan(p.system.length);
   });
 
-  it("the fallback is exactly the plain prompt used before examples existed", () => {
+  it("the fallback is exactly the plain prompt used before the reference existed", () => {
     const p = buildSystemPrompts(profile, { nameStyle: "thai", mode: "dialogue" });
     expect(p.fallback).toBe(buildSystemInstruction(profile, { nameStyle: "thai", mode: "dialogue" }));
   });
@@ -72,8 +87,8 @@ describe("buildSystemPrompts", () => {
     expect(buildSystemPrompts(profile, { nameStyle: "english", mode: "dialogue" }).cacheable).toBe(false);
   });
 
-  it("a profile without examples is not cacheable and has no fallback", () => {
-    const p = buildSystemPrompts({ ...profile, examples: undefined }, { nameStyle: "thai", mode: "dialogue" });
+  it("a profile without a reference is not cacheable and has no fallback (examples alone do not count)", () => {
+    const p = buildSystemPrompts({ ...profile, reference: undefined }, { nameStyle: "thai", mode: "dialogue" });
     expect(p.cacheable).toBe(false);
     expect(p.fallback).toBeUndefined();
   });
@@ -85,10 +100,10 @@ describe("buildSystemPrompts", () => {
   });
 });
 
-describe("buildCompactPrompt with examples", () => {
+describe("buildCompactPrompt with examples (small on-device models only)", () => {
   const input = { mode: "dialogue" as const, nameStyle: "thai" as const, text: "Hello.", history: [] };
 
-  it("shows the speaker's own examples, at most two, for small on-device models", () => {
+  it("shows the speaker's own examples, at most two", () => {
     const { system } = buildCompactPrompt(profile, { ...input, speaker: "Impa" });
     expect(system).toContain("นั่งก่อนเถิด");
     expect(system).toContain("พักผ่อนให้เต็มที่");
