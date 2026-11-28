@@ -7,6 +7,7 @@ import { cameraCapabilities, clampZoom, type CameraCaps } from "./camera-caps";
 import { formatLog, type LogEntry } from "./log-export";
 import { parsePrefs, serializePrefs, type UiPrefs } from "./prefs";
 import { STAGES, detectorStage, type Stage } from "./stage";
+import { AutoTuner } from "./autotune";
 import { boxViewLayout } from "./view";
 
 type Mode = "dialogue" | "screen";
@@ -58,6 +59,8 @@ const evalLink = $("evalLink");
 const inText = $<HTMLTextAreaElement>("inText");
 const selName = $<HTMLSelectElement>("selName");
 const selDetail = $<HTMLSelectElement>("selDetail");
+const chkTune = $<HTMLInputElement>("chkTune");
+const tuneInfo = $("tuneInfo");
 const rngStable = $<HTMLInputElement>("rngStable");
 const rngSens = $<HTMLInputElement>("rngSens");
 const outStable = $("outStable");
@@ -80,6 +83,15 @@ const store = {
     }
   },
 };
+
+function safeJson(raw: string | null): { stableMs?: number; bias?: number } {
+  try {
+    const v = raw ? (JSON.parse(raw) as unknown) : undefined;
+    return typeof v === "object" && v !== null ? (v as { stableMs?: number; bias?: number }) : {};
+  } catch {
+    return {};
+  }
+}
 
 // ---- constants -------------------------------------------------------------
 const ANALYSIS_WIDTH = 96;
@@ -118,6 +130,11 @@ let game = store.get("sodsod.game") ?? "";
 let me: Me | undefined;
 let stableMs = Number(store.get("sodsod.stableMs")) || 400;
 let sensitivity = Number(store.get("sodsod.sens")) || 0.4; // percent of pixels
+/** By default the two detector settings are chosen automatically (see autotune.ts); the sliders are the manual override. */
+let autoTune = store.get("sodsod.autotune") !== "0";
+const tuner = new AutoTuner({ ...safeJson(store.get("sodsod.autostate")), sensitivityPct: sensitivity });
+let lastDialogueEn: string | undefined;
+let analyzedFrames = 0;
 let nameStyle: "thai" | "english" = store.get("sodsod.name") === "english" ? "english" : "thai";
 let imageDetail: "low" | "medium" = store.get("sodsod.detail") === "low" ? "low" : "medium";
 let prefs: UiPrefs = parsePrefs(store.get("sodsod.ui"));
@@ -157,6 +174,38 @@ function makeDetector(): StabilityDetector {
   });
 }
 let detector = makeDetector();
+
+function detectorSettings() {
+  return {
+    changeThreshold: sensitivity / 100,
+    sendThreshold: Math.max(0.02, (sensitivity / 100) * 4),
+    stableMs,
+  };
+}
+
+/** Show the current numbers on the sliders. In auto mode they follow the tuner and cannot be dragged. */
+function showTuning() {
+  rngStable.value = String(stableMs);
+  outStable.textContent = String(Math.round(stableMs));
+  rngSens.value = String(sensitivity);
+  outSens.textContent = sensitivity.toFixed(1);
+  rngStable.disabled = rngSens.disabled = autoTune;
+  chkTune.checked = autoTune;
+  tuneInfo.textContent = autoTune
+    ? "ระบบวัดสัญญาณรบกวนของกล้องและเรียนรู้จากผลการแปลให้เอง ตัวเลขด้านล่างเปลี่ยนตามอัตโนมัติ"
+    : "ตั้งเอง: ลากแถบด้านล่าง";
+}
+
+/** Apply the tuner's current choice to the live detector (without losing what it has seen). */
+function syncTuned() {
+  if (!autoTune) return;
+  const t = tuner.state;
+  if (Math.abs(t.stableMs - stableMs) < 1 && Math.abs(t.sensitivityPct - sensitivity) < 0.005) return;
+  stableMs = t.stableMs;
+  sensitivity = t.sensitivityPct;
+  detector.configure(detectorSettings());
+  showTuning();
+}
 
 // ---- ui helpers ------------------------------------------------------------
 /** Detail line: the last translation's timing, cache use and repeat counter. It stays until the next one. */
@@ -519,6 +568,8 @@ function analyze() {
   probeCtx.drawImage(video, sx, sy, sw, sh, 0, 0, probe.width, probe.height);
   const gray = toGray(probeCtx.getImageData(0, 0, probe.width, probe.height).data);
   const r = detector.push(gray, performance.now());
+  tuner.observe(r.changed);
+  if (++analyzedFrames % 20 === 0) syncTuned();
   if (!inFlight && performance.now() >= holdStageUntil) {
     setStage(detectorStage(r.action), `${STAGES[detectorStage(r.action)].label} · เปลี่ยน ${(r.changed * 100).toFixed(2)}%`);
   }
@@ -576,6 +627,14 @@ async function translate(source: { image?: { mimeType: string; data: string }; t
         });
         if (last?.done && !last.noText) {
           if (reqMode === "dialogue") {
+            // Learn from every result, even in manual mode, so switching to auto starts well-informed.
+            const kind = tuner.learn(lastDialogueEn, last.en);
+            store.set("sodsod.autostate", JSON.stringify(tuner.saved()));
+            syncTuned();
+            if (autoTune && kind === "partial") {
+              setStatus(`ส่งตอนข้อความยังพิมพ์ไม่จบ: เพิ่มเวลารอเป็น ${Math.round(tuner.state.stableMs)} ms`);
+            }
+            lastDialogueEn = last.en;
             lastTranslateAt = Date.now();
             dialogueCalls += 1;
             if (last.duplicate) repeatedCalls += 1;
@@ -723,6 +782,7 @@ btnNow.addEventListener("click", () => {
 
 btnReset.addEventListener("click", async () => {
   forceReset = true;
+  lastDialogueEn = undefined;
   detector.reset();
   speakerEl.textContent = "";
   thEl.textContent = "เริ่มบทสนทนาใหม่";
@@ -800,23 +860,34 @@ selDetail.addEventListener("change", () => {
   store.set("sodsod.detail", imageDetail);
 });
 
-rngStable.value = String(stableMs);
-outStable.textContent = String(stableMs);
+chkTune.addEventListener("change", () => {
+  autoTune = chkTune.checked;
+  store.set("sodsod.autotune", autoTune ? "1" : "0");
+  if (autoTune) syncTuned();
+  showTuning();
+});
+
 rngStable.addEventListener("input", () => {
+  if (autoTune) return;
   stableMs = Number(rngStable.value);
   outStable.textContent = String(stableMs);
   store.set("sodsod.stableMs", String(stableMs));
-  detector = makeDetector();
+  detector.configure(detectorSettings());
 });
 
-rngSens.value = String(sensitivity);
-outSens.textContent = sensitivity.toFixed(1);
 rngSens.addEventListener("input", () => {
+  if (autoTune) return;
   sensitivity = Number(rngSens.value);
   outSens.textContent = sensitivity.toFixed(1);
   store.set("sodsod.sens", String(sensitivity));
-  detector = makeDetector();
+  detector.configure(detectorSettings());
 });
+
+if (autoTune) {
+  stableMs = tuner.state.stableMs;
+  detector.configure(detectorSettings());
+}
+showTuning();
 
 new ResizeObserver(sizeOverlay).observe(videoWrap);
 applyPrefs();

@@ -136,3 +136,15 @@ describe("StabilityDetector", () => {
     expect(d.push(buf, 100).changed).toBe(1);
   });
 });
+
+describe("StabilityDetector.configure", () => {
+  it("changes the settings without forgetting the picture, so a pending send is not lost", () => {
+    const d = new StabilityDetector({ changeThreshold: 0.01, sendThreshold: 0.02, stableMs: 1000, pixelDelta: 10 });
+    const a = new Uint8Array(100).fill(0);
+    const b = new Uint8Array(100).fill(200);
+    d.push(a, 0);
+    expect(d.push(b, 100).action).toBe("wait");
+    d.configure({ stableMs: 200 });
+    expect(d.push(b, 400).action).toBe("send"); // 300ms still: enough under the new setting
+  });
+});

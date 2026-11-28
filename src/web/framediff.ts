@@ -49,7 +49,16 @@ export class StabilityDetector {
   private lastChangeAt = 0;
   private pending = false;
 
-  constructor(private readonly o: StabilityOptions) {}
+    private o: StabilityOptions;
+
+  constructor(o: StabilityOptions) {
+    this.o = { ...o };
+  }
+
+  /** Change settings on the fly without forgetting the picture (unlike building a new detector). */
+  configure(patch: Partial<StabilityOptions>): void {
+    this.o = { ...this.o, ...patch };
+  }
 
   push(frame: Uint8Array, nowMs: number): StabilityResult {
     let changed = 0;
