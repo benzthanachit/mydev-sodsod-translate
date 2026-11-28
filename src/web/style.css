@@ -31,10 +31,14 @@ main {
   gap: 12px;
 }
 
+/* --ar is the picture's width/height; --max-h caps its height so a tall (portrait) frame never pushes the subtitle off screen. */
 .video-wrap {
+  --ar: 1.7778;
+  --max-h: 60dvh;
   position: relative;
-  width: 100%;
-  aspect-ratio: 16 / 9;
+  width: min(100%, calc(var(--max-h) * var(--ar)));
+  aspect-ratio: var(--ar);
+  margin: 0 auto;
   background: #000;
   border-radius: 12px;
   overflow: hidden;
@@ -51,6 +55,64 @@ canvas#overlay {
 
 video {
   object-fit: fill;
+}
+
+/* "Only the box": the whole video is scaled/shifted by script so the box fills the window. */
+body[data-view="box"] video {
+  inset: auto;
+  max-width: none;
+}
+
+body[data-view="box"] canvas#overlay,
+body[data-view="box"] .aim .sizes,
+body[data-view="box"] .aim .tip {
+  display: none;
+}
+
+.stage {
+  display: grid;
+  gap: 8px;
+}
+
+.stage-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+button.icon {
+  min-width: 44px;
+  padding: 8px 12px;
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+.seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.seg button {
+  border: 0;
+  border-radius: 0;
+  background: var(--panel);
+  color: var(--muted);
+  padding-inline: 14px;
+}
+
+.seg button.active {
+  background: var(--accent);
+  color: #04201c;
+  font-weight: 600;
+}
+
+.stage-bar .seg {
+  min-width: 0;
 }
 
 .hint {
@@ -83,7 +145,7 @@ video {
 }
 
 .th {
-  font-size: clamp(1.4rem, 4.5vw, 2.1rem);
+  font-size: calc(clamp(1.4rem, 4.5vw, 2.1rem) * var(--sub-scale, 1));
   line-height: 1.45;
   margin: 4px 0 8px;
   white-space: pre-wrap;
@@ -99,26 +161,9 @@ video {
   white-space: pre-wrap;
 }
 
-.modes {
+.dock {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  overflow: hidden;
-}
-
-.modes .mode {
-  border: 0;
-  border-radius: 0;
-  background: var(--panel);
-  color: var(--muted);
-}
-
-.modes .mode.active {
-  background: var(--accent);
-  color: #04201c;
-  font-weight: 600;
+  gap: 8px;
 }
 
 .sizes {
@@ -141,7 +186,7 @@ video {
 }
 
 .th.long {
-  font-size: clamp(1.05rem, 3.4vw, 1.4rem);
+  font-size: calc(clamp(1.05rem, 3.4vw, 1.4rem) * var(--sub-scale, 1));
   line-height: 1.55;
 }
 
@@ -188,8 +233,169 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
 .status.error {
   color: var(--danger);
+}
+
+.status .detail {
+  font-size: 0.8rem;
+  opacity: 0.8;
+}
+
+/* A glanceable light: grey = idle, amber = text still changing, blue = working, green = done, red = problem. */
+.dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: none;
+}
+.dot[data-tone="warn"] { background: #fbbf24; }
+.dot[data-tone="busy"] { background: #60a5fa; animation: pulse 0.8s ease-in-out infinite alternate; }
+.dot[data-tone="ok"] { background: #34d399; }
+.dot[data-tone="bad"] { background: var(--danger); }
+
+@keyframes pulse {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+
+.camtools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+
+.camtools label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.camtools[hidden],
+.camtools [hidden],
+button[hidden] {
+  display: none;
+}
+
+.aim {
+  display: grid;
+  gap: 8px;
+}
+
+button[aria-pressed="true"].toggle,
+#btnTorch[aria-pressed="true"] {
+  background: var(--accent);
+  color: #04201c;
+}
+
+/* ---- subtitle appearance prefs ---- */
+body[data-en="off"] .subtitle .en {
+  display: none;
+}
+
+body[data-contrast="high"] .subtitle {
+  background: #000;
+  border-color: #fff;
+}
+
+body[data-contrast="high"] .th {
+  color: #fff;
+  font-weight: 700;
+}
+
+body[data-contrast="high"] .speaker {
+  color: #ffe14d;
+}
+
+/* ---- full-screen layout: picture + big subtitle + the few buttons you need ---- */
+body[data-layout="full"] {
+  overflow: hidden;
+}
+
+body[data-layout="full"] main {
+  max-width: none;
+  height: 100dvh;
+  padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  gap: 8px;
+}
+
+body[data-layout="full"] .video-wrap {
+  --max-h: 36dvh;
+}
+
+body[data-layout="full"] .subtitle {
+  max-height: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center; /* centred when it fits; never cut off at the top when it does not */
+  overflow-y: auto;
+}
+
+body[data-layout="full"] .th {
+  font-size: calc(clamp(1.8rem, 8vw, 3.2rem) * var(--sub-scale, 1));
+  line-height: 1.4;
+}
+
+body[data-layout="full"] .th.long {
+  font-size: calc(clamp(1.3rem, 5.5vw, 2.2rem) * var(--sub-scale, 1));
+}
+
+body[data-layout="full"] .aim,
+body[data-layout="full"] .cost,
+body[data-layout="full"] .panel,
+body[data-layout="full"] .status .detail {
+  display: none;
+}
+
+body[data-layout="full"] .controls .switch {
+  margin-left: auto;
+}
+
+@media (orientation: landscape) {
+  body[data-layout="full"] main {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto auto;
+  }
+  body[data-layout="full"] .stage {
+    grid-row: 1;
+    grid-template-rows: auto minmax(0, 1fr);
+    align-content: start;
+  }
+  body[data-layout="full"] .video-wrap {
+    --max-h: 62dvh;
+  }
+  body[data-layout="full"] .subtitle {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  /* A landscape screen is short: size the text by height so it still fits. */
+  body[data-layout="full"] .th {
+    font-size: calc(clamp(1.2rem, 8dvh, 2.6rem) * var(--sub-scale, 1));
+  }
+  body[data-layout="full"] .th.long {
+    font-size: calc(clamp(1rem, 5.5dvh, 1.8rem) * var(--sub-scale, 1));
+  }
+  body[data-layout="full"] .dock,
+  body[data-layout="full"] .status {
+    grid-column: 1 / -1;
+  }
+  body[data-layout="full"] .dock {
+    grid-template-columns: auto 1fr;
+    align-items: center;
+  }
 }
 
 .panel {

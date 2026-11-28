@@ -5,12 +5,23 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0b0d10" />
     <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
     <title>Sodsod Translate</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
-  <body>
+  <body data-layout="normal" data-view="camera" data-contrast="normal" data-en="on">
     <main>
       <section class="stage">
+        <div class="stage-bar">
+          <div class="seg" role="group" aria-label="สิ่งที่แสดงในภาพ">
+            <button id="viewCamera" class="active" aria-pressed="true">เต็มกล้อง</button>
+            <button id="viewBox" aria-pressed="false">เฉพาะกรอบ</button>
+          </div>
+          <button id="btnFull" class="icon" aria-label="เต็มจอ / ออกจากเต็มจอ" title="เต็มจอ">⛶</button>
+        </div>
         <div class="video-wrap" id="videoWrap">
           <video id="video" playsinline muted></video>
           <canvas id="overlay"></canvas>
@@ -18,34 +29,59 @@
         </div>
       </section>
 
-      <section class="subtitle" aria-live="polite">
+      <section class="subtitle" id="subtitle" aria-live="polite">
         <div class="speaker" id="speaker"></div>
         <div class="th" id="th">พร้อมแปล</div>
         <div class="en" id="en"></div>
       </section>
 
-      <section class="modes" role="group" aria-label="โหมดการแปล">
-        <button id="modeDialogue" class="mode active" aria-pressed="true">บทสนทนา</button>
-        <button id="modeScreen" class="mode" aria-pressed="false">ภารกิจ / ไอเทม</button>
+      <section class="dock">
+        <div class="seg modes" role="group" aria-label="โหมดการแปล">
+          <button id="modeDialogue" class="mode active" aria-pressed="true">บทสนทนา</button>
+          <button id="modeScreen" class="mode" aria-pressed="false">ภารกิจ / ไอเทม</button>
+        </div>
+        <div class="controls">
+          <button id="btnCamera" class="primary">เปิดกล้อง</button>
+          <button id="btnNow" disabled>แปลเลย</button>
+          <button id="btnReset">เริ่มใหม่</button>
+          <label class="switch"><input type="checkbox" id="chkAuto" checked /> อัตโนมัติ</label>
+        </div>
       </section>
 
-      <section class="sizes" role="group" aria-label="ขนาดกรอบ">
-        <span class="sizes-label">ขนาดกรอบ</span>
-        <button data-preset="dialogue">แถบล่าง</button>
-        <button data-preset="screen">ใหญ่</button>
-        <button data-preset="full">เต็มจอ</button>
-      </section>
-      <p class="tip">ลากมุม/ขอบเพื่อปรับขนาด · ลากข้างในเพื่อย้าย · ลากนอกกรอบเพื่อวาดใหม่</p>
+      <p class="status"><span class="dot" id="dot" data-tone="muted"></span><span id="stageLabel">ปิดกล้องอยู่</span> <span class="detail" id="status"></span></p>
 
-      <section class="controls">
-        <button id="btnCamera" class="primary">เปิดกล้อง</button>
-        <label class="switch"><input type="checkbox" id="chkAuto" checked /> อัตโนมัติ</label>
-        <button id="btnNow" disabled>แปลเลย</button>
-        <button id="btnReset">เริ่มบทสนทนาใหม่</button>
+      <section class="aim">
+        <div class="sizes" role="group" aria-label="ขนาดกรอบ">
+          <span class="sizes-label">กรอบ</span>
+          <button data-preset="dialogue">แถบล่าง</button>
+          <button data-preset="screen">ใหญ่</button>
+          <button data-preset="full">เต็มจอ</button>
+          <button id="btnAutoBox" title="หาข้อความในภาพแล้วตีกรอบให้ (ทดลอง)">จัดกรอบอัตโนมัติ</button>
+          <button id="btnUndoBox" hidden>ยกเลิกการจัด</button>
+        </div>
+        <p class="tip">ลากมุม/ขอบเพื่อปรับขนาด · ลากข้างในเพื่อย้าย · ลากนอกกรอบเพื่อวาดใหม่</p>
+        <div class="camtools" id="camTools" hidden>
+          <label id="zoomRow" hidden>ซูมกล้อง <output id="outZoom">1.0</output>× <input type="range" id="rngZoom" /></label>
+          <button id="btnTorch" hidden aria-pressed="false">ไฟฉาย</button>
+        </div>
       </section>
 
-      <p class="status" id="status">—</p>
       <p class="cost" id="cost"></p>
+
+      <details class="panel">
+        <summary>การแสดงผล</summary>
+        <label>ขนาดตัวอักษรคำแปล <output id="outFont">1.0</output>× <input type="range" id="rngFont" min="0.8" max="2.5" step="0.1" value="1" /></label>
+        <label
+          >สี
+          <select id="selContrast">
+            <option value="normal">ปกติ</option>
+            <option value="high">ตัดกันสูง (พื้นดำ ตัวขาวหนา)</option>
+          </select>
+        </label>
+        <label class="chk"><input type="checkbox" id="chkEn" checked /> แสดงภาษาอังกฤษใต้คำแปล</label>
+        <label class="chk"><input type="checkbox" id="chkHaptic" checked /> สั่นเบาๆ เมื่อแปลเสร็จ</label>
+        <p class="tip">ติดตั้งเป็นแอพให้เปิดเต็มจอ: เมนู ⋮ ของ Chrome → "เพิ่มลงในหน้าจอหลัก" / "ติดตั้งแอป"</p>
+      </details>
 
       <details class="panel">
         <summary>ตั้งค่า / ทดสอบ</summary>
@@ -77,6 +113,10 @@
 
       <details class="panel">
         <summary>บันทึกบทสนทนา</summary>
+        <div class="row">
+          <button id="btnCopyLog">คัดลอกทั้งหมด</button>
+          <button id="btnSaveLog">ดาวน์โหลด .txt</button>
+        </div>
         <ol class="log" id="log"></ol>
       </details>
     </main>

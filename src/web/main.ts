@@ -2,6 +2,12 @@ import { ApiError, streamTranslate, type ClientUpdate } from "./api";
 import { StabilityDetector, toGray } from "./framediff";
 import { cropRect, fitWidth, isUsableRoi, normalizeRect, parseRoi, type Point, type Roi } from "./roi";
 import { PRESET_ROIS, dragRoi, hitTest, type Handle } from "./roi-edit";
+import { detectTextBox } from "./autobox";
+import { cameraCapabilities, clampZoom, type CameraCaps } from "./camera-caps";
+import { formatLog, type LogEntry } from "./log-export";
+import { parsePrefs, serializePrefs, type UiPrefs } from "./prefs";
+import { STAGES, detectorStage, type Stage } from "./stage";
+import { boxViewLayout } from "./view";
 
 type Mode = "dialogue" | "screen";
 
@@ -15,6 +21,25 @@ const speakerEl = $("speaker");
 const thEl = $("th");
 const enEl = $("en");
 const statusEl = $("status");
+const dotEl = $("dot");
+const stageLabelEl = $("stageLabel");
+const btnFull = $<HTMLButtonElement>("btnFull");
+const btnViewCamera = $<HTMLButtonElement>("viewCamera");
+const btnViewBox = $<HTMLButtonElement>("viewBox");
+const btnAutoBox = $<HTMLButtonElement>("btnAutoBox");
+const btnUndoBox = $<HTMLButtonElement>("btnUndoBox");
+const camTools = $("camTools");
+const zoomRow = $("zoomRow");
+const rngZoom = $<HTMLInputElement>("rngZoom");
+const outZoom = $("outZoom");
+const btnTorch = $<HTMLButtonElement>("btnTorch");
+const rngFont = $<HTMLInputElement>("rngFont");
+const outFont = $("outFont");
+const selContrast = $<HTMLSelectElement>("selContrast");
+const chkEn = $<HTMLInputElement>("chkEn");
+const chkHaptic = $<HTMLInputElement>("chkHaptic");
+const btnCopyLog = $<HTMLButtonElement>("btnCopyLog");
+const btnSaveLog = $<HTMLButtonElement>("btnSaveLog");
 const costEl = $("cost");
 const logEl = $("log");
 const btnCamera = $<HTMLButtonElement>("btnCamera");
@@ -87,6 +112,14 @@ let stableMs = Number(store.get("sodsod.stableMs")) || 400;
 let sensitivity = Number(store.get("sodsod.sens")) || 0.4; // percent of pixels
 let nameStyle: "thai" | "english" = store.get("sodsod.name") === "english" ? "english" : "thai";
 let imageDetail: "low" | "medium" = store.get("sodsod.detail") === "low" ? "low" : "medium";
+let prefs: UiPrefs = parsePrefs(store.get("sodsod.ui"));
+let layout: "normal" | "full" = "normal";
+const logEntries: LogEntry[] = [];
+let prevRoi: Roi | undefined;
+let cameraCaps: CameraCaps = { torch: false };
+let torchOn = false;
+/** After a result (or an error) the status light holds for a moment instead of flickering back to "idle". */
+let holdStageUntil = 0;
 /** Per page load: how many dialogue calls were made, and how many repeated the previous box. */
 let dialogueCalls = 0;
 let repeatedCalls = 0;
@@ -118,15 +151,23 @@ function makeDetector(): StabilityDetector {
 let detector = makeDetector();
 
 // ---- ui helpers ------------------------------------------------------------
+/** Detail line: the last translation's timing, cache use and repeat counter. It stays until the next one. */
 function setStatus(text: string, isError = false) {
   statusEl.textContent = text;
-  statusEl.classList.toggle("error", isError);
+  statusEl.closest(".status")?.classList.toggle("error", isError);
+}
+
+/** The glanceable light + short label. `holdMs` keeps it from being overwritten by the frame detector. */
+function setStage(stage: Stage, label?: string, holdMs = 0) {
+  dotEl.dataset.tone = STAGES[stage].tone;
+  stageLabelEl.textContent = label ?? STAGES[stage].label;
+  holdStageUntil = holdMs > 0 ? performance.now() + holdMs : 0;
 }
 
 function render(u: ClientUpdate, m: Mode) {
   speakerEl.textContent = u.speaker ?? "";
   if (u.noText) {
-    if (u.done) setStatus("ไม่พบข้อความในกรอบ");
+    if (u.done) setStage("idle", "ไม่พบข้อความในกรอบ", 2000);
     return;
   }
   thEl.textContent = u.th || "…";
@@ -147,6 +188,14 @@ function addLog(u: ClientUpdate, m: Mode) {
   li.append(th, en);
   logEl.prepend(li);
   while (logEl.children.length > 100) logEl.lastElementChild?.remove();
+  logEntries.push({
+    at: new Date().toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" }),
+    speaker: u.speaker || undefined,
+    th: u.th,
+    en: u.en,
+    mode: m,
+  });
+  if (logEntries.length > 100) logEntries.shift();
 }
 
 /** Ask the server to build its prompt cache now, so the first translation is not the slow one. */
@@ -175,6 +224,7 @@ async function refreshUsage() {
 function saveRoi() {
   rois[mode] = roi;
   store.set(`sodsod.roi.${mode}`, JSON.stringify(roi));
+  updateGeometry();
 }
 
 function setMode(next: Mode, initial = false) {
@@ -190,14 +240,80 @@ function setMode(next: Mode, initial = false) {
   chkAuto.checked = mode === "dialogue";
   detector.reset();
   if (!initial) {
-    setStatus(
-      mode === "screen"
-        ? "โหมดภารกิจ/ไอเทม: ปรับกรอบให้คลุมข้อความ แล้วกด “แปลเลย”"
-        : "โหมดบทสนทนา: แปลอัตโนมัติเมื่อข้อความนิ่ง",
+    setStage(
+      "idle",
+      mode === "screen" ? "ภารกิจ/ไอเทม: ปรับกรอบแล้วกด “แปลเลย”" : "บทสนทนา: แปลอัตโนมัติเมื่อข้อความนิ่ง",
+      3000,
     );
   }
+  updateGeometry();
   drawOverlay();
 }
+
+// ---- picture: whole camera or only the box, normal or full screen ----------
+function frameAspect(): number {
+  return video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
+}
+
+/** Size the picture window (and, for "only the box", crop by scaling the video) for the current view. */
+function updateGeometry() {
+  if (prefs.view === "box") {
+    const l = boxViewLayout(roi, frameAspect());
+    videoWrap.style.setProperty("--ar", String(l.aspect));
+    video.style.width = `${l.video.width}%`;
+    video.style.height = `${l.video.height}%`;
+    video.style.left = `${l.video.left}%`;
+    video.style.top = `${l.video.top}%`;
+  } else {
+    videoWrap.style.setProperty("--ar", String(frameAspect()));
+    video.style.width = video.style.height = video.style.left = video.style.top = "";
+  }
+}
+
+function savePrefs() {
+  store.set("sodsod.ui", serializePrefs(prefs));
+}
+
+function applyPrefs() {
+  const b = document.body;
+  b.dataset.view = prefs.view;
+  b.dataset.contrast = prefs.contrast;
+  b.dataset.en = prefs.showEnglish ? "on" : "off";
+  b.style.setProperty("--sub-scale", String(prefs.fontScale));
+  btnViewCamera.classList.toggle("active", prefs.view === "camera");
+  btnViewBox.classList.toggle("active", prefs.view === "box");
+  btnViewCamera.setAttribute("aria-pressed", String(prefs.view === "camera"));
+  btnViewBox.setAttribute("aria-pressed", String(prefs.view === "box"));
+  rngFont.value = String(prefs.fontScale);
+  outFont.textContent = prefs.fontScale.toFixed(1);
+  selContrast.value = prefs.contrast;
+  chkEn.checked = prefs.showEnglish;
+  chkHaptic.checked = prefs.haptics;
+  updateGeometry();
+}
+
+let usedFullscreenApi = false;
+function setLayout(next: "normal" | "full") {
+  layout = next;
+  document.body.dataset.layout = next;
+  btnFull.setAttribute("aria-pressed", String(next === "full"));
+  if (next === "full") {
+    window.scrollTo(0, 0);
+    usedFullscreenApi = false;
+    document.documentElement.requestFullscreen?.().then(
+      () => (usedFullscreenApi = true),
+      () => {
+        /* e.g. iOS Safari: the full layout still works, just with browser bars */
+      },
+    );
+  } else if (document.fullscreenElement) {
+    void document.exitFullscreen?.();
+  }
+}
+// The system back gesture leaves browser fullscreen: leave the full layout with it.
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement && layout === "full" && usedFullscreenApi) setLayout("normal");
+});
 
 // ---- overlay (ROI box with resize handles) ----------------------------------
 function sizeOverlay() {
@@ -297,6 +413,8 @@ function endInteraction() {
     if (isUsableRoi(next)) roi = next;
   }
   interaction = undefined;
+  prevRoi = undefined;
+  btnUndoBox.hidden = true;
   saveRoi();
   detector.reset();
   drawOverlay();
@@ -308,6 +426,8 @@ document.querySelectorAll<HTMLButtonElement>("[data-preset]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const key = btn.dataset.preset as keyof typeof PRESET_ROIS;
     roi = { ...PRESET_ROIS[key] };
+    prevRoi = undefined;
+    btnUndoBox.hidden = true;
     saveRoi();
     detector.reset();
     drawOverlay();
@@ -322,9 +442,10 @@ async function startCamera() {
   });
   video.srcObject = stream;
   await video.play();
-  videoWrap.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
   hint.hidden = true;
+  updateGeometry();
   sizeOverlay();
+  setupCameraTools();
   try {
     await navigator.wakeLock?.request("screen");
   } catch {
@@ -335,7 +456,7 @@ async function startCamera() {
   void warmUp();
   detector.reset();
   timer = window.setInterval(analyze, ANALYSIS_INTERVAL_MS);
-  setStatus("กล้องพร้อม: ปรับกรอบให้คลุมข้อความที่ต้องการแปล");
+  setStage("idle", "กล้องพร้อม: ปรับกรอบให้คลุมข้อความที่ต้องการแปล", 3000);
 }
 
 function stopCamera() {
@@ -347,7 +468,36 @@ function stopCamera() {
   hint.hidden = false;
   btnCamera.textContent = "เปิดกล้อง";
   btnNow.disabled = true;
-  setStatus("ปิดกล้องแล้ว");
+  camTools.hidden = true;
+  torchOn = false;
+  setStage("off");
+}
+
+// ---- camera tools (zoom / torch), only what this camera supports -------------
+function setupCameraTools() {
+  const track = stream?.getVideoTracks()[0];
+  cameraCaps = cameraCapabilities(track);
+  torchOn = false;
+  btnTorch.setAttribute("aria-pressed", "false");
+  zoomRow.hidden = !cameraCaps.zoom;
+  btnTorch.hidden = !cameraCaps.torch;
+  camTools.hidden = !cameraCaps.zoom && !cameraCaps.torch;
+  if (cameraCaps.zoom) {
+    const settings = track?.getSettings?.() as { zoom?: number } | undefined;
+    rngZoom.min = String(cameraCaps.zoom.min);
+    rngZoom.max = String(cameraCaps.zoom.max);
+    rngZoom.step = String(cameraCaps.zoom.step);
+    rngZoom.value = String(settings?.zoom ?? cameraCaps.zoom.min);
+    outZoom.textContent = Number(rngZoom.value).toFixed(1);
+  }
+}
+
+async function applyCameraConstraint(c: Record<string, unknown>) {
+  try {
+    await stream?.getVideoTracks()[0]?.applyConstraints({ advanced: [c as MediaTrackConstraintSet] });
+  } catch {
+    setStatus("กล้องนี้ปรับค่านี้ไม่ได้", true);
+  }
 }
 
 function analyze() {
@@ -358,8 +508,9 @@ function analyze() {
   probeCtx.drawImage(video, sx, sy, sw, sh, 0, 0, probe.width, probe.height);
   const gray = toGray(probeCtx.getImageData(0, 0, probe.width, probe.height).data);
   const r = detector.push(gray, performance.now());
-  const label = { send: "ส่งแปล", wait: "รอข้อความนิ่ง", idle: "นิ่ง/ไม่เปลี่ยน" }[r.action];
-  if (!inFlight) setStatus(`${label} · เปลี่ยน ${(r.changed * 100).toFixed(2)}%`);
+  if (!inFlight && performance.now() >= holdStageUntil) {
+    setStage(detectorStage(r.action), `${STAGES[detectorStage(r.action)].label} · เปลี่ยน ${(r.changed * 100).toFixed(2)}%`);
+  }
   if (r.action === "send") void translate({ image: captureRoi() });
 }
 
@@ -396,7 +547,7 @@ async function translate(source: { image?: { mimeType: string; data: string }; t
   };
   const started = performance.now();
   let firstTokenMs: number | undefined;
-  setStatus("กำลังแปล…");
+  setStage("busy");
 
   try {
     for (let attempt = 0; ; attempt++) {
@@ -421,9 +572,10 @@ async function translate(source: { image?: { mimeType: string; data: string }; t
           const cached = last.usage?.cachedTokens
             ? ` · แคช ${last.usage.cachedTokens}/${last.usage.inputTokens} token`
             : " · ไม่ได้ใช้แคช";
-          const repeat = last.duplicate ? " · ⚠ ซ้ำกับกล่องก่อนหน้า (เปลืองเปล่า)" : "";
           const repeats = repeatedCalls > 0 ? ` · ซ้ำ ${repeatedCalls}/${dialogueCalls} ครั้ง` : "";
-          setStatus(`แปลแล้ว · คำแรก ${Math.round(firstTokenMs ?? total)} ms · รวม ${total} ms${cached}${repeat}${repeats}`);
+          setStatus(`คำแรก ${Math.round(firstTokenMs ?? total)} ms · รวม ${total} ms${cached}${repeats}`);
+          setStage(last.duplicate ? "dup" : "ok", undefined, 1500);
+          if (!last.duplicate && prefs.haptics) navigator.vibrate?.(40);
         }
         break;
       } catch (e) {
@@ -438,12 +590,12 @@ async function translate(source: { image?: { mimeType: string; data: string }; t
   } catch (e) {
     if (ctl.signal.aborted) return;
     if (e instanceof ApiError && e.code === "unauthorized") {
-      setStatus("รหัสผ่านไม่ถูกต้อง: ใส่ใน ตั้งค่า / ทดสอบ", true);
+      setStage("error", "รหัสผ่านไม่ถูกต้อง: ใส่ใน ตั้งค่า / ทดสอบ", 6000);
       inSecret.closest("details")?.setAttribute("open", "");
     } else if (e instanceof ApiError && e.code === "budget_exceeded") {
-      setStatus("ถึงเพดานงบประจำวันแล้ว", true);
+      setStage("error", "ถึงเพดานงบประจำวันแล้ว", 6000);
     } else {
-      setStatus(`ผิดพลาด: ${e instanceof Error ? e.message : String(e)}`, true);
+      setStage("error", `ผิดพลาด: ${e instanceof Error ? e.message : String(e)}`, 6000);
     }
   } finally {
     if (inFlight === ctl) inFlight = undefined;
@@ -452,6 +604,89 @@ async function translate(source: { image?: { mimeType: string; data: string }; t
 }
 
 // ---- wiring ----------------------------------------------------------------
+function setView(view: UiPrefs["view"]) {
+  prefs = { ...prefs, view };
+  savePrefs();
+  applyPrefs();
+}
+btnViewCamera.addEventListener("click", () => setView("camera"));
+btnViewBox.addEventListener("click", () => setView("box"));
+btnFull.addEventListener("click", () => setLayout(layout === "full" ? "normal" : "full"));
+video.addEventListener("resize", updateGeometry);
+
+function updatePrefs(patch: Partial<UiPrefs>) {
+  prefs = parsePrefs(serializePrefs({ ...prefs, ...patch })); // re-validated: sizes stay in range
+  savePrefs();
+  applyPrefs();
+}
+rngFont.addEventListener("input", () => updatePrefs({ fontScale: Number(rngFont.value) }));
+selContrast.addEventListener("change", () => updatePrefs({ contrast: selContrast.value === "high" ? "high" : "normal" }));
+chkEn.addEventListener("change", () => updatePrefs({ showEnglish: chkEn.checked }));
+chkHaptic.addEventListener("change", () => updatePrefs({ haptics: chkHaptic.checked }));
+
+rngZoom.addEventListener("input", () => {
+  if (!cameraCaps.zoom) return;
+  const z = clampZoom(Number(rngZoom.value), cameraCaps.zoom);
+  outZoom.textContent = z.toFixed(1);
+  detector.reset();
+  void applyCameraConstraint({ zoom: z });
+});
+btnTorch.addEventListener("click", () => {
+  torchOn = !torchOn;
+  btnTorch.setAttribute("aria-pressed", String(torchOn));
+  void applyCameraConstraint({ torch: torchOn });
+});
+
+btnAutoBox.addEventListener("click", () => {
+  if (!stream || !video.videoWidth) {
+    setStage("idle", "เปิดกล้องก่อนจึงจะจัดกรอบอัตโนมัติได้", 3000);
+    return;
+  }
+  probe.width = 240;
+  probe.height = Math.max(1, Math.round((240 * video.videoHeight) / video.videoWidth));
+  probeCtx.drawImage(video, 0, 0, probe.width, probe.height);
+  const found = detectTextBox(toGray(probeCtx.getImageData(0, 0, probe.width, probe.height).data), probe.width, probe.height);
+  if (!found) {
+    setStage("waiting", "หาข้อความในภาพไม่เจอ: ลองให้กล่องข้อความขึ้นก่อน หรือตีกรอบเอง", 4000);
+    return;
+  }
+  prevRoi = roi;
+  roi = found;
+  saveRoi();
+  detector.reset();
+  drawOverlay();
+  btnUndoBox.hidden = false;
+  setStage("idle", "จัดกรอบให้แล้ว: ถ้าไม่ตรงกด “ยกเลิกการจัด” หรือลากปรับเอง", 5000);
+});
+btnUndoBox.addEventListener("click", () => {
+  if (!prevRoi) return;
+  roi = prevRoi;
+  prevRoi = undefined;
+  btnUndoBox.hidden = true;
+  saveRoi();
+  detector.reset();
+  drawOverlay();
+});
+
+btnCopyLog.addEventListener("click", async () => {
+  const text = formatLog(logEntries, { english: prefs.showEnglish });
+  try {
+    await navigator.clipboard.writeText(text);
+    btnCopyLog.textContent = "คัดลอกแล้ว ✓";
+  } catch {
+    btnCopyLog.textContent = "คัดลอกไม่ได้ (ใช้ดาวน์โหลดแทน)";
+  }
+  setTimeout(() => (btnCopyLog.textContent = "คัดลอกทั้งหมด"), 2000);
+});
+btnSaveLog.addEventListener("click", () => {
+  const blob = new Blob([formatLog(logEntries, { english: prefs.showEnglish })], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `sodsod-${new Date().toISOString().slice(0, 10)}.txt`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+
 btnModeDialogue.addEventListener("click", () => setMode("dialogue"));
 btnModeScreen.addEventListener("click", () => setMode("screen"));
 
@@ -531,7 +766,10 @@ rngSens.addEventListener("input", () => {
 });
 
 new ResizeObserver(sizeOverlay).observe(videoWrap);
+applyPrefs();
 setMode(mode, true);
+setStage("off");
+if ("serviceWorker" in navigator) void navigator.serviceWorker.register("./sw.js").catch(() => {});
 sizeOverlay();
 void refreshUsage();
 if (secret) void warmUp();
