@@ -78,6 +78,14 @@ describe("usageFrom", () => {
     });
   });
 
+  it("reports how many prompt tokens came from the cache", () => {
+    expect(usageFrom({ promptTokenCount: 5000, candidatesTokenCount: 80, cachedContentTokenCount: 4600 })).toEqual({
+      inputTokens: 5000,
+      outputTokens: 80,
+      cachedTokens: 4600,
+    });
+  });
+
   it("treats missing counts as zero", () => {
     expect(usageFrom({ promptTokenCount: 10 })).toEqual({ inputTokens: 10, outputTokens: 0 });
   });

@@ -23,8 +23,13 @@ const BASELINE_RAW = "SPEAKER: Impa\nEN: The Korok hides here.\nTH: โคร็
 const JUDGE_OK =
   '{"A":{"accuracy":4,"fluency":4,"voice":3,"glossary":5},"B":{"accuracy":5,"fluency":5,"voice":4,"glossary":5},"comment":"B is smoother"}';
 
+const withExamples: GameProfile = {
+  ...profile,
+  examples: [{ speaker: "Impa", en: "Sit down.", th: "นั่งก่อนเถิด" }],
+};
+
 function setup(
-  opts: { budget?: number; rand?: number; judgeText?: string; fail?: boolean; cases?: EvalCase[] } = {},
+  opts: { budget?: number; rand?: number; judgeText?: string; fail?: boolean; cases?: EvalCase[]; profile?: GameProfile } = {},
 ) {
   const calls: LlmRequest[] = [];
   const llm: LlmClient = {
@@ -46,7 +51,7 @@ function setup(
   });
   const svc = new EvalService({
     llm,
-    profile,
+    profile: opts.profile ?? profile,
     budget,
     nameStyle: "thai",
     cases: opts.cases ?? cases,
@@ -70,6 +75,19 @@ describe("EvalService.pack", () => {
     expect(p.prompt).toContain("Speaker shown on screen: Impa");
     expect(p.prompt).toContain("The Korok hides here.");
     expect(p.prompt).toContain("SPEAKER:");
+  });
+
+  it("keeps the pasted 'full' prompt free of the cached examples (smaller for phones)", () => {
+    const { svc } = setup({ profile: withExamples });
+    expect(svc.pack("full")[0]!.prompt).not.toContain("Examples of the expected voice");
+  });
+
+  it("gives Gemini the app's real prompt for the baseline, examples and caching included", async () => {
+    const { svc, calls } = setup({ profile: withExamples });
+    await svc.score({ caseId: "impa-1", variant: "full", output: "ก", judge: false });
+    expect(calls[0]!.systemInstruction).toContain("Examples of the expected voice");
+    expect(calls[0]!.cacheSystemInstruction).toBe(true);
+    expect(calls[0]!.fallbackSystemInstruction).not.toContain("Examples of the expected voice");
   });
 
   it("uses the screen prompt for screen cases", () => {

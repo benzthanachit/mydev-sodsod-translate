@@ -24,7 +24,12 @@ if (!config.appSecret) console.warn("[warn] APP_SECRET is not set: API is open (
 
 const llm: LlmClient = fake
   ? new FakeLlm()
-  : new GeminiLlm({ model: config.geminiModel, auth: config.auth, mediaResolution: config.mediaResolution });
+  : new GeminiLlm({
+      model: config.geminiModel,
+      auth: config.auth,
+      mediaResolution: config.mediaResolution,
+      cache: config.cache,
+    });
 
 const budget = new BudgetGuard({
   dailyBudgetUsd: config.dailyBudgetUsd,

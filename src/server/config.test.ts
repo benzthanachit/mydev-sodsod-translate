@@ -33,7 +33,27 @@ describe("loadConfig", () => {
     expect(c.minIntervalMs).toBe(500);
     expect(c.maxTurns).toBe(12);
     expect(c.nameStyle).toBe("english");
-    expect(c.pricing).toEqual({ inputPerMillion: 0.1, outputPerMillion: 0.4 });
+    expect(c.pricing).toEqual({ inputPerMillion: 0.1, outputPerMillion: 0.4, cachedInputPerMillion: 0.03 });
+  });
+
+  it("prices cached input at 10% of normal by default and lets it be overridden", () => {
+    expect(loadConfig({}).pricing.cachedInputPerMillion).toBe(0.03);
+    expect(loadConfig({ PRICE_CACHED_INPUT_PER_M: "0.05" }).pricing.cachedInputPerMillion).toBe(0.05);
+  });
+
+  it("enables prompt caching by default with a 30 minute lifetime", () => {
+    expect(loadConfig({}).cache).toEqual({ enabled: true, ttlSeconds: 1800 });
+  });
+
+  it("can switch prompt caching off and set its lifetime", () => {
+    expect(loadConfig({ CACHE_ENABLED: "0" }).cache.enabled).toBe(false);
+    expect(loadConfig({ CACHE_ENABLED: "false" }).cache.enabled).toBe(false);
+    expect(loadConfig({ CACHE_ENABLED: "1" }).cache.enabled).toBe(true);
+    expect(loadConfig({ CACHE_TTL_SECONDS: "600" }).cache.ttlSeconds).toBe(600);
+  });
+
+  it("rejects an invalid cache lifetime", () => {
+    expect(() => loadConfig({ CACHE_TTL_SECONDS: "10" })).toThrow(/CACHE_TTL_SECONDS/);
   });
 
   it("uses Vertex AI (no key) unless GEMINI_API_KEY is set", () => {

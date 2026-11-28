@@ -1,4 +1,4 @@
-import type { GameProfile, GlossaryEntry, NameStyle, TranslateMode, Turn } from "./types";
+import type { GameProfile, GlossaryEntry, NameStyle, StyleExample, TranslateMode, Turn } from "./types";
 
 /** One glossary line per term. In english style the Thai rendering is omitted. */
 export function formatGlossary(entries: GlossaryEntry[], nameStyle: NameStyle): string {
@@ -14,6 +14,41 @@ export interface SystemOptions {
   nameStyle: NameStyle;
   /** dialogue (default): NPC speech and subtitles. screen: quest / item / menu text. */
   mode?: TranslateMode;
+  /** Append the profile's few-shot examples (dialogue + Thai names only). Off by default. */
+  withExamples?: boolean;
+}
+
+const oneLine = (s: string) => s.replaceAll("\n", " / ");
+
+function formatExamples(examples: StyleExample[]): string {
+  return examples
+    .map((e) => `- ${e.speaker ? `${e.speaker}: ` : ""}"${oneLine(e.en)}" → ${oneLine(e.th)}`)
+    .join("\n");
+}
+
+export interface SystemPrompts {
+  /** The prompt to use (and cache) when caching works. */
+  system: string;
+  /** What to send instead when it does not: the plain prompt, without the examples. */
+  fallback?: string;
+  cacheable: boolean;
+}
+
+/**
+ * Dialogue prompts come in two sizes: the full one (with examples) is big enough to be cached,
+ * where its tokens cost ~10% of normal input; the plain one is the safe fallback, so a broken
+ * cache can never make a call more expensive than before.
+ */
+export function buildSystemPrompts(profile: GameProfile, opts: { nameStyle: NameStyle; mode?: TranslateMode }): SystemPrompts {
+  const mode = opts.mode ?? "dialogue";
+  const base = buildSystemInstruction(profile, { nameStyle: opts.nameStyle, mode });
+  const canUseExamples = mode === "dialogue" && opts.nameStyle === "thai" && (profile.examples?.length ?? 0) > 0;
+  if (!canUseExamples) return { system: base, cacheable: false };
+  return {
+    system: buildSystemInstruction(profile, { nameStyle: opts.nameStyle, mode, withExamples: true }),
+    fallback: base,
+    cacheable: true,
+  };
 }
 
 export function nameRule(nameStyle: NameStyle): string {
@@ -38,6 +73,10 @@ function dialogueInstruction(profile: GameProfile, opts: SystemOptions): string 
     .join("\n");
 
   const glossary = formatGlossary(profile.glossary, opts.nameStyle);
+  const examples =
+    opts.withExamples && thai && profile.examples && profile.examples.length > 0
+      ? `Examples of the expected voice (follow their pronouns, tone and word choices):\n${formatExamples(profile.examples)}`
+      : "";
 
   const sections = [
     `You are a live subtitle translator for a player. Game: ${profile.title}.`,
@@ -63,6 +102,7 @@ function dialogueInstruction(profile: GameProfile, opts: SystemOptions): string 
     ].join("\n"),
     glossary ? `Glossary:\n${glossary}` : "",
     characters ? `Characters (voice and speech style):\n${characters}` : "",
+    examples,
   ];
 
   return sections.filter(Boolean).join("\n\n");

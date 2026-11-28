@@ -3,11 +3,16 @@ import type { Usage } from "./types";
 export interface Pricing {
   inputPerMillion: number;
   outputPerMillion: number;
+  /** Price of input tokens served from the prompt cache. Defaults to the normal input price. */
+  cachedInputPerMillion?: number;
 }
 
 export function estimateCostUsd(usage: Usage, pricing: Pricing): number {
+  const cached = Math.min(usage.cachedTokens ?? 0, usage.inputTokens);
+  const cachedRate = pricing.cachedInputPerMillion ?? pricing.inputPerMillion;
+  const normalInput = usage.inputTokens - cached + (usage.cacheWriteTokens ?? 0);
   return (
-    (usage.inputTokens * pricing.inputPerMillion + usage.outputTokens * pricing.outputPerMillion) /
+    (normalInput * pricing.inputPerMillion + cached * cachedRate + usage.outputTokens * pricing.outputPerMillion) /
     1_000_000
   );
 }

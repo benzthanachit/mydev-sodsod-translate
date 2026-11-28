@@ -91,6 +91,12 @@ function parseTranslateRequest(body: unknown, maxImageBytes: number): TranslateR
     }
     req.nameStyle = b.nameStyle as NameStyle;
   }
+  if (b.imageDetail !== undefined) {
+    if (b.imageDetail !== "low" && b.imageDetail !== "medium" && b.imageDetail !== "high") {
+      throw new HttpError(400, "bad_request", 'imageDetail must be "low", "medium" or "high".');
+    }
+    req.imageDetail = b.imageDetail;
+  }
   if (b.mode !== undefined) {
     if (b.mode !== "dialogue" && b.mode !== "screen") {
       throw new HttpError(400, "bad_request", 'mode must be "dialogue" or "screen".');

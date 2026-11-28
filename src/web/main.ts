@@ -27,6 +27,7 @@ const chkAuto = $<HTMLInputElement>("chkAuto");
 const inSecret = $<HTMLInputElement>("inSecret");
 const inText = $<HTMLTextAreaElement>("inText");
 const selName = $<HTMLSelectElement>("selName");
+const selDetail = $<HTMLSelectElement>("selDetail");
 const rngStable = $<HTMLInputElement>("rngStable");
 const rngSens = $<HTMLInputElement>("rngSens");
 const outStable = $("outStable");
@@ -85,6 +86,10 @@ let secret = store.get("sodsod.secret") ?? "";
 let stableMs = Number(store.get("sodsod.stableMs")) || 400;
 let sensitivity = Number(store.get("sodsod.sens")) || 0.4; // percent of pixels
 let nameStyle: "thai" | "english" = store.get("sodsod.name") === "english" ? "english" : "thai";
+let imageDetail: "low" | "medium" = store.get("sodsod.detail") === "low" ? "low" : "medium";
+/** Per page load: how many dialogue calls were made, and how many repeated the previous box. */
+let dialogueCalls = 0;
+let repeatedCalls = 0;
 
 let stream: MediaStream | undefined;
 let timer: number | undefined;
@@ -371,7 +376,14 @@ async function translate(source: { image?: { mimeType: string; data: string }; t
   // Menus/quests are not part of the conversation, so they never reset (or join) it.
   const reset = reqMode === "dialogue" && (forceReset || Date.now() - lastTranslateAt > CONVERSATION_GAP_MS);
   if (reqMode === "dialogue") forceReset = false;
-  const body = { sessionId, ...source, reset, nameStyle, mode: reqMode };
+  const body = {
+    sessionId,
+    ...source,
+    reset,
+    nameStyle,
+    mode: reqMode,
+    ...(reqMode === "dialogue" ? { imageDetail } : {}),
+  };
   const started = performance.now();
   let firstTokenMs: number | undefined;
   setStatus("กำลังแปล…");
@@ -389,10 +401,19 @@ async function translate(source: { image?: { mimeType: string; data: string }; t
           },
         });
         if (last?.done && !last.noText) {
-          if (reqMode === "dialogue") lastTranslateAt = Date.now();
-          addLog(last, reqMode);
+          if (reqMode === "dialogue") {
+            lastTranslateAt = Date.now();
+            dialogueCalls += 1;
+            if (last.duplicate) repeatedCalls += 1;
+          }
+          if (!last.duplicate) addLog(last, reqMode);
           const total = Math.round(performance.now() - started);
-          setStatus(`แปลแล้ว · คำแรก ${Math.round(firstTokenMs ?? total)} ms · รวม ${total} ms`);
+          const cached = last.usage?.cachedTokens
+            ? ` · แคช ${last.usage.cachedTokens}/${last.usage.inputTokens} token`
+            : " · ไม่ได้ใช้แคช";
+          const repeat = last.duplicate ? " · ⚠ ซ้ำกับกล่องก่อนหน้า (เปลืองเปล่า)" : "";
+          const repeats = repeatedCalls > 0 ? ` · ซ้ำ ${repeatedCalls}/${dialogueCalls} ครั้ง` : "";
+          setStatus(`แปลแล้ว · คำแรก ${Math.round(firstTokenMs ?? total)} ms · รวม ${total} ms${cached}${repeat}${repeats}`);
         }
         break;
       } catch (e) {
@@ -472,6 +493,12 @@ selName.value = nameStyle;
 selName.addEventListener("change", () => {
   nameStyle = selName.value === "english" ? "english" : "thai";
   store.set("sodsod.name", nameStyle);
+});
+
+selDetail.value = imageDetail;
+selDetail.addEventListener("change", () => {
+  imageDetail = selDetail.value === "low" ? "low" : "medium";
+  store.set("sodsod.detail", imageDetail);
 });
 
 rngStable.value = String(stableMs);

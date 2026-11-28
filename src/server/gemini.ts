@@ -3,11 +3,14 @@ import {
   MediaResolution,
   ThinkingLevel,
   type Content,
+  type CreateCachedContentConfig,
+  type GenerateContentConfig,
   type HttpOptions,
   type ThinkingConfig,
 } from "@google/genai";
 import type { AuthConfig, MediaResolutionName } from "./config";
 import type { LlmChunk, LlmClient, LlmRequest } from "./llm";
+import { SystemPromptCache, type CacheApi, type CacheHandle } from "./prompt-cache";
 import type { Usage } from "./types";
 
 /** Gemini 2.5 models are told "no thinking" by budget; newer ones by level. */
@@ -31,15 +34,18 @@ interface UsageMetadataLike {
   promptTokenCount?: number;
   candidatesTokenCount?: number;
   thoughtsTokenCount?: number;
+  cachedContentTokenCount?: number;
 }
 
 /** Thinking tokens are billed as output, so they count towards outputTokens. */
 export function usageFrom(meta: UsageMetadataLike | undefined): Usage | undefined {
   if (!meta) return undefined;
-  return {
+  const usage: Usage = {
     inputTokens: meta.promptTokenCount ?? 0,
     outputTokens: (meta.candidatesTokenCount ?? 0) + (meta.thoughtsTokenCount ?? 0),
   };
+  if (meta.cachedContentTokenCount) usage.cachedTokens = meta.cachedContentTokenCount;
+  return usage;
 }
 
 /**
@@ -73,32 +79,112 @@ export function buildContents(req: LlmRequest): Content[] {
   return [{ role: "user", parts }];
 }
 
+export interface GenerateConfigInput {
+  model: string;
+  /** Inline system instruction. Not allowed together with a cache (the cache already holds it). */
+  system?: string;
+  cachedContent?: string;
+  settings: { maxOutputTokens: number; mediaResolution: MediaResolutionName };
+  signal?: AbortSignal;
+}
+
+export function buildGenerateConfig(input: GenerateConfigInput): GenerateContentConfig {
+  return {
+    temperature: 0.3,
+    maxOutputTokens: input.settings.maxOutputTokens,
+    thinkingConfig: thinkingConfigFor(input.model),
+    mediaResolution: mediaResolutionFor(input.settings.mediaResolution),
+    abortSignal: input.signal,
+    ...(input.cachedContent
+      ? { cachedContent: input.cachedContent }
+      : input.system !== undefined
+        ? { systemInstruction: input.system }
+        : {}),
+  };
+}
+
+/** The provider says the cache we pointed at is gone (expired, or deleted). */
+export function isCacheMissError(err: unknown): boolean {
+  return err instanceof Error && /cache(d)?[ _-]?content/i.test(err.message);
+}
+
+/** The slice of the SDK this client uses, so tests can substitute a fake. */
+export interface AiLike {
+  models: {
+    generateContentStream(params: {
+      model: string;
+      contents: Content[];
+      config?: GenerateContentConfig;
+    }): Promise<AsyncIterable<{ text?: string; usageMetadata?: UsageMetadataLike }>>;
+  };
+  caches: {
+    create(params: {
+      model: string;
+      config?: CreateCachedContentConfig;
+    }): Promise<{ name?: string; usageMetadata?: { totalTokenCount?: number } }>;
+  };
+}
+
 export interface GeminiLlmOptions {
   model: string;
   auth: AuthConfig;
   mediaResolution: MediaResolutionName;
   /** Hard cap on output so a runaway answer cannot burn money. */
   maxOutputTokens?: number;
+  cache?: { enabled: boolean; ttlSeconds: number };
 }
 
-export class GeminiLlm implements LlmClient {
-  private readonly ai: GoogleGenAI;
+/** A tiny fixed opening, so the cached block is a valid conversation prefix. */
+const CACHE_PRIMER: Content[] = [
+  { role: "user", parts: [{ text: "The game, glossary, rules and examples are in the system instruction." }] },
+  { role: "model", parts: [{ text: "Understood." }] },
+];
 
-  constructor(private readonly opts: GeminiLlmOptions) {
-    const { auth } = opts;
-    if (auth.kind === "apiKey") {
-      this.ai = new GoogleGenAI({ apiKey: auth.apiKey, httpOptions: realtimeHttpOptions() });
-    } else {
-      if (!auth.project) {
-        throw new Error("Vertex AI needs GOOGLE_CLOUD_PROJECT (or set GEMINI_API_KEY instead).");
-      }
-      this.ai = new GoogleGenAI({
-        vertexai: true,
-        project: auth.project,
-        location: auth.location,
-        httpOptions: realtimeHttpOptions(),
+export class GeminiLlm implements LlmClient {
+  private readonly ai: AiLike;
+  private readonly cache?: SystemPromptCache;
+
+  constructor(
+    private readonly opts: GeminiLlmOptions,
+    deps: { ai?: AiLike } = {},
+  ) {
+    this.ai = deps.ai ?? GeminiLlm.createAi(opts.auth);
+    if (opts.cache?.enabled) {
+      const ttl = opts.cache.ttlSeconds;
+      this.cache = new SystemPromptCache(this.cacheApi(), {
+        ttlSeconds: ttl,
+        refreshBeforeMs: Math.min(120_000, Math.floor(ttl * 200)), // 20% of the lifetime, at most 2 min
+        failureCooldownMs: 60_000,
       });
     }
+  }
+
+  private static createAi(auth: AuthConfig): AiLike {
+    if (auth.kind === "apiKey") {
+      return new GoogleGenAI({ apiKey: auth.apiKey, httpOptions: realtimeHttpOptions() });
+    }
+    if (!auth.project) {
+      throw new Error("Vertex AI needs GOOGLE_CLOUD_PROJECT (or set GEMINI_API_KEY instead).");
+    }
+    return new GoogleGenAI({
+      vertexai: true,
+      project: auth.project,
+      location: auth.location,
+      httpOptions: realtimeHttpOptions(),
+    });
+  }
+
+  private cacheApi(): CacheApi {
+    return {
+      create: async ({ model, systemInstruction, ttlSeconds }) => {
+        const made = await this.ai.caches.create({
+          model,
+          config: { displayName: "sodsod-system-prompt", ttl: `${ttlSeconds}s`, systemInstruction, contents: CACHE_PRIMER },
+        });
+        if (!made.name) throw new Error("Cache creation returned no name.");
+        return { name: made.name, totalTokens: made.usageMetadata?.totalTokenCount };
+      },
+    };
   }
 
   async *stream(req: LlmRequest, signal?: AbortSignal): AsyncIterable<LlmChunk> {
@@ -106,21 +192,49 @@ export class GeminiLlm implements LlmClient {
       maxOutputTokens: this.opts.maxOutputTokens ?? 600,
       mediaResolution: this.opts.mediaResolution,
     });
+    // A cacheable request carries two prompts: the big one (cached) and the plain fallback.
+    const plain = req.fallbackSystemInstruction ?? req.systemInstruction;
+    const inline = req.cacheSystemInstruction ? plain : req.systemInstruction;
+
+    let handle: CacheHandle | undefined;
+    if (req.cacheSystemInstruction && this.cache) handle = await this.cache.get(this.opts.model, req.systemInstruction);
+
+    let started = false;
+    try {
+      const source = handle ? { cachedContent: handle.name } : { system: inline };
+      for await (const chunk of this.generate(req, settings, signal, source, handle?.created ? handle.tokens : undefined)) {
+        started = true;
+        yield chunk;
+      }
+    } catch (err) {
+      // The cache vanished between creation and use: drop it and answer once without it.
+      if (handle && !started && isCacheMissError(err)) {
+        this.cache?.invalidate(handle.name);
+        yield* this.generate(req, settings, signal, { system: plain });
+        return;
+      }
+      throw err;
+    }
+  }
+
+  private async *generate(
+    req: LlmRequest,
+    settings: { maxOutputTokens: number; mediaResolution: MediaResolutionName },
+    signal: AbortSignal | undefined,
+    source: { system?: string; cachedContent?: string },
+    cacheWriteTokens?: number,
+  ): AsyncGenerator<LlmChunk> {
     const response = await this.ai.models.generateContentStream({
       model: this.opts.model,
       contents: buildContents(req),
-      config: {
-        systemInstruction: req.systemInstruction,
-        temperature: 0.3,
-        maxOutputTokens: settings.maxOutputTokens,
-        thinkingConfig: thinkingConfigFor(this.opts.model),
-        mediaResolution: mediaResolutionFor(settings.mediaResolution),
-        abortSignal: signal,
-      },
+      config: buildGenerateConfig({ model: this.opts.model, ...source, settings, signal }),
     });
 
     for await (const chunk of response) {
-      yield { text: chunk.text ?? "", usage: usageFrom(chunk.usageMetadata) };
+      const usage = usageFrom(chunk.usageMetadata);
+      // The one-off cost of writing a new cache is billed to the call that created it.
+      if (usage && cacheWriteTokens) usage.cacheWriteTokens = cacheWriteTokens;
+      yield { text: chunk.text ?? "", usage };
     }
   }
 }

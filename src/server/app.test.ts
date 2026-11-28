@@ -165,6 +165,13 @@ describe("POST /api/translate", () => {
     expect(seen[0]!.mode).toBe("screen");
   });
 
+  it("passes the image detail through, and 400s on an invalid one", async () => {
+    const { app, seen } = setup();
+    await (await post(app, "/api/translate", { sessionId: "a", text: "Hi", imageDetail: "low" })).text();
+    expect(seen[0]!.imageDetail).toBe("low");
+    expect((await post(app, "/api/translate", { sessionId: "a", text: "Hi", imageDetail: "ultra" })).status).toBe(400);
+  });
+
   it("400s on an invalid mode", async () => {
     const { app } = setup();
     expect((await post(app, "/api/translate", { sessionId: "a", text: "Hi", mode: "poster" })).status).toBe(400);

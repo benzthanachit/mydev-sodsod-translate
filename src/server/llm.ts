@@ -8,6 +8,12 @@ export interface LlmRequest {
   /** Per-request overrides of the client defaults (e.g. long, small-print screens). */
   maxOutputTokens?: number;
   mediaResolution?: MediaResolutionName;
+  /**
+   * Ask the client to serve `systemInstruction` from a provider-side cache (cached tokens cost
+   * ~10%). If caching is unavailable the client sends `fallbackSystemInstruction` instead.
+   */
+  cacheSystemInstruction?: boolean;
+  fallbackSystemInstruction?: string;
 }
 
 export interface LlmChunk {

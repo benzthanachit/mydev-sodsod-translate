@@ -6,7 +6,9 @@ export interface ClientUpdate {
   th: string;
   noText: boolean;
   done: boolean;
-  usage?: { inputTokens: number; outputTokens: number; costUsd: number };
+  /** Same source text as the previous box: the frame detector sent a repeat. */
+  duplicate?: boolean;
+  usage?: { inputTokens: number; outputTokens: number; costUsd: number; cachedTokens?: number };
 }
 
 export class ApiError extends Error {

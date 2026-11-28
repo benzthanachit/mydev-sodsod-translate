@@ -1,0 +1,200 @@
+import { describe, it, expect } from "vitest";
+import { GeminiLlm, buildGenerateConfig, isCacheMissError, type AiLike } from "./gemini";
+import type { LlmChunk, LlmRequest } from "./llm";
+
+const FULL = "FULL prompt with examples";
+const PLAIN = "plain prompt";
+
+interface FakeOpts {
+  /** Errors thrown by successive caches.create calls ("ok" = succeed). */
+  createScript?: Array<"ok" | Error>;
+  /** Errors thrown by successive generate calls before any chunk ("ok" = succeed). */
+  generateScript?: Array<"ok" | Error>;
+  cachedTokens?: number;
+}
+
+function fakeAi(opts: FakeOpts = {}) {
+  const createCalls: any[] = [];
+  const generateCalls: any[] = [];
+  let n = 0;
+  const ai: AiLike = {
+    caches: {
+      async create(params) {
+        createCalls.push(params);
+        const next = (opts.createScript ?? []).shift() ?? "ok";
+        if (next !== "ok") throw next;
+        n += 1;
+        return { name: `cachedContents/${n}`, usageMetadata: { totalTokenCount: 4675 } };
+      },
+    },
+    models: {
+      async generateContentStream(params) {
+        generateCalls.push(params);
+        const next = (opts.generateScript ?? []).shift() ?? "ok";
+        if (next !== "ok") throw next;
+        return (async function* () {
+          yield { text: "TH: สวัสดี", usageMetadata: { promptTokenCount: 5000, candidatesTokenCount: 20, cachedContentTokenCount: opts.cachedTokens } };
+        })();
+      },
+    },
+  };
+  return { ai, createCalls, generateCalls };
+}
+
+function makeLlm(opts: FakeOpts & { cache?: { enabled: boolean; ttlSeconds: number } } = {}) {
+  const f = fakeAi(opts);
+  const llm = new GeminiLlm(
+    {
+      model: "gemini-test",
+      auth: { kind: "apiKey", apiKey: "x" },
+      mediaResolution: "medium",
+      cache: opts.cache ?? { enabled: true, ttlSeconds: 1800 },
+    },
+    { ai: f.ai },
+  );
+  return { llm, ...f };
+}
+
+const cacheable = (over: Partial<LlmRequest> = {}): LlmRequest => ({
+  systemInstruction: FULL,
+  fallbackSystemInstruction: PLAIN,
+  cacheSystemInstruction: true,
+  userPrompt: "translate",
+  ...over,
+});
+
+async function collect(it: AsyncIterable<LlmChunk>): Promise<LlmChunk[]> {
+  const out: LlmChunk[] = [];
+  for await (const c of it) out.push(c);
+  return out;
+}
+
+describe("buildGenerateConfig", () => {
+  const settings = { maxOutputTokens: 600, mediaResolution: "medium" as const };
+
+  it("sends the system instruction inline when there is no cache", () => {
+    const c = buildGenerateConfig({ model: "gemini-3.5-flash-lite", system: "SYS", settings });
+    expect(c.systemInstruction).toBe("SYS");
+    expect(c.cachedContent).toBeUndefined();
+    expect(c.maxOutputTokens).toBe(600);
+  });
+
+  it("references the cache instead of repeating the system instruction", () => {
+    const c = buildGenerateConfig({ model: "gemini-3.5-flash-lite", cachedContent: "cachedContents/1", settings });
+    expect(c.cachedContent).toBe("cachedContents/1");
+    expect(c.systemInstruction).toBeUndefined();
+  });
+
+  it("keeps thinking off and the image detail in both cases", () => {
+    const c = buildGenerateConfig({ model: "gemini-3.5-flash-lite", cachedContent: "x", settings });
+    expect(c.thinkingConfig).toBeDefined();
+    expect(c.mediaResolution).toBeDefined();
+  });
+});
+
+describe("isCacheMissError", () => {
+  it("recognises errors about a missing or expired cache", () => {
+    expect(isCacheMissError(new Error("CachedContent not found (or permission denied)"))).toBe(true);
+    expect(isCacheMissError(new Error("Cache content projects/p/locations/global/cachedContents/1 is expired"))).toBe(true);
+  });
+
+  it("ignores unrelated errors", () => {
+    expect(isCacheMissError(new Error("429 resource exhausted"))).toBe(false);
+  });
+});
+
+describe("GeminiLlm prompt caching", () => {
+  it("does not touch the cache for requests that are not cacheable", async () => {
+    const { llm, createCalls, generateCalls } = makeLlm();
+    await collect(llm.stream({ systemInstruction: "SYS", userPrompt: "x" }));
+    expect(createCalls).toHaveLength(0);
+    expect(generateCalls[0].config.systemInstruction).toBe("SYS");
+    expect(generateCalls[0].config.cachedContent).toBeUndefined();
+  });
+
+  it("creates a cache from the full prompt and answers from it", async () => {
+    const { llm, createCalls, generateCalls } = makeLlm({ cachedTokens: 4600 });
+    const chunks = await collect(llm.stream(cacheable()));
+    expect(createCalls).toHaveLength(1);
+    expect(createCalls[0].model).toBe("gemini-test");
+    expect(createCalls[0].config.systemInstruction).toBe(FULL);
+    expect(createCalls[0].config.ttl).toBe("1800s");
+    expect(generateCalls[0].config.cachedContent).toBe("cachedContents/1");
+    expect(generateCalls[0].config.systemInstruction).toBeUndefined();
+    expect(chunks[0]!.text).toBe("TH: สวัสดี");
+  });
+
+  it("reports cached tokens, and the one-off write cost only on the call that created the cache", async () => {
+    const { llm } = makeLlm({ cachedTokens: 4600 });
+    const first = await collect(llm.stream(cacheable()));
+    expect(first[0]!.usage).toEqual({ inputTokens: 5000, outputTokens: 20, cachedTokens: 4600, cacheWriteTokens: 4675 });
+    const second = await collect(llm.stream(cacheable()));
+    expect(second[0]!.usage).toEqual({ inputTokens: 5000, outputTokens: 20, cachedTokens: 4600 });
+  });
+
+  it("reuses the cache for later requests", async () => {
+    const { llm, createCalls } = makeLlm();
+    await collect(llm.stream(cacheable()));
+    await collect(llm.stream(cacheable()));
+    expect(createCalls).toHaveLength(1);
+  });
+
+  it("falls back to the plain prompt when the cache cannot be created", async () => {
+    const { llm, generateCalls } = makeLlm({ createScript: [new Error("503 unavailable")] });
+    const chunks = await collect(llm.stream(cacheable()));
+    expect(chunks[0]!.text).toBe("TH: สวัสดี");
+    expect(generateCalls[0].config.systemInstruction).toBe(PLAIN);
+    expect(generateCalls[0].config.cachedContent).toBeUndefined();
+  });
+
+  it("does not retry caching when the prompt is below the provider's minimum", async () => {
+    const { llm, createCalls } = makeLlm({
+      createScript: [new Error("The minimum token count to start explicit caching is 4096.")],
+    });
+    await collect(llm.stream(cacheable()));
+    await collect(llm.stream(cacheable()));
+    expect(createCalls).toHaveLength(1);
+  });
+
+  it("retries once without the cache when the cache vanished mid-flight", async () => {
+    const { llm, createCalls, generateCalls } = makeLlm({
+      generateScript: [new Error("CachedContent not found (or permission denied)")],
+    });
+    const chunks = await collect(llm.stream(cacheable()));
+    expect(chunks[0]!.text).toBe("TH: สวัสดี");
+    expect(generateCalls).toHaveLength(2);
+    expect(generateCalls[0].config.cachedContent).toBe("cachedContents/1");
+    expect(generateCalls[1].config.cachedContent).toBeUndefined();
+    expect(generateCalls[1].config.systemInstruction).toBe(PLAIN);
+    // and the next request builds a fresh cache instead of reusing the dead one
+    await collect(llm.stream(cacheable()));
+    expect(createCalls).toHaveLength(2);
+  });
+
+  it("does not hide ordinary model errors", async () => {
+    const { llm, generateCalls } = makeLlm({ generateScript: [new Error("429 resource exhausted")] });
+    await expect(collect(llm.stream(cacheable()))).rejects.toThrow("429");
+    expect(generateCalls).toHaveLength(1);
+  });
+
+  it("uses the plain prompt, and never the cache, when caching is switched off", async () => {
+    const { llm, createCalls, generateCalls } = makeLlm({ cache: { enabled: false, ttlSeconds: 1800 } });
+    await collect(llm.stream(cacheable()));
+    expect(createCalls).toHaveLength(0);
+    expect(generateCalls[0].config.systemInstruction).toBe(PLAIN);
+  });
+
+  it("uses the main prompt when a cacheable request has no fallback", async () => {
+    const { llm, generateCalls } = makeLlm({ cache: { enabled: false, ttlSeconds: 1800 } });
+    await collect(llm.stream(cacheable({ fallbackSystemInstruction: undefined })));
+    expect(generateCalls[0].config.systemInstruction).toBe(FULL);
+  });
+
+  it("sends the image and prompt after the cached part", async () => {
+    const { llm, generateCalls } = makeLlm();
+    await collect(llm.stream(cacheable({ image: { mimeType: "image/jpeg", dataBase64: "AAAA" } })));
+    const parts = generateCalls[0].contents[0].parts;
+    expect(parts[0]).toEqual({ inlineData: { mimeType: "image/jpeg", data: "AAAA" } });
+    expect(parts[1]).toEqual({ text: "translate" });
+  });
+});

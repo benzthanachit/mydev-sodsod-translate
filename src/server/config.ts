@@ -17,6 +17,8 @@ export interface Config {
   dailyBudgetUsd: number;
   minIntervalMs: number;
   pricing: Pricing;
+  /** Server-side caching of the big, unchanging dialogue prompt (cached tokens cost ~10%). */
+  cache: { enabled: boolean; ttlSeconds: number };
   maxTurns: number;
   /** A session idle this long starts a new conversation. */
   idleTtlMs: number;
@@ -79,6 +81,12 @@ export function loadConfig(env: Env): Config {
     pricing: {
       inputPerMillion: num(env, "PRICE_INPUT_PER_M", 0.3),
       outputPerMillion: num(env, "PRICE_OUTPUT_PER_M", 2.5),
+      // ~10% of input. Not yet confirmed on Google's own price sheet for this model: see README.
+      cachedInputPerMillion: num(env, "PRICE_CACHED_INPUT_PER_M", 0.03),
+    },
+    cache: {
+      enabled: !["0", "false", "off", "no"].includes((env.CACHE_ENABLED ?? "1").toLowerCase()),
+      ttlSeconds: num(env, "CACHE_TTL_SECONDS", 1800, { min: 60, integer: true }),
     },
     maxTurns: num(env, "MAX_TURNS", 8, { min: 1, integer: true }),
     idleTtlMs: num(env, "SESSION_IDLE_MS", 90_000, { min: 1 }),

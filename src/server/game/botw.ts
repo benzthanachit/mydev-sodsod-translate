@@ -184,4 +184,78 @@ export const botw: GameProfile = {
       style: "Ancient, wise and solemn; speaks slowly and kindly like an old guardian of the forest.",
     },
   ],
+
+  /**
+   * Few-shot examples written for this project (not game text). They teach register and pronouns
+   * more reliably than descriptions do, and live in the cached part of the prompt, where their
+   * tokens cost about a tenth of normal input. Every example must pass the eval rule checker.
+   */
+  examples: [
+    // Zelda
+    { speaker: "Zelda", en: "I have studied these ruins for years. You cannot simply walk in and expect them to give up their secrets.", th: "ฉันศึกษาซากปรักหักพังนี้มาหลายปีแล้ว เธอจะเดินเข้าไปเฉยๆ แล้วหวังให้มันเปิดเผยความลับไม่ได้หรอกนะ" },
+    { speaker: "Zelda", en: "I am afraid. I have always been afraid. But with you beside me, perhaps that is enough.", th: "ฉันกลัวค่ะ ฉันกลัวมาตลอด แต่ถ้ามีเธออยู่ข้างๆ บางทีแค่นั้นก็พอแล้ว" },
+    { speaker: "Zelda", en: "The Divine Beasts are not weapons. They are promises, and promises should never be broken.", th: "อสูรศักดิ์สิทธิ์ไม่ใช่อาวุธ แต่เป็นคำสัญญา และคำสัญญาไม่ควรถูกทำลายเลยนะ" },
+    { speaker: "Zelda", en: "Do not look at me like that. I am perfectly capable of climbing a wall on my own.", th: "อย่ามองฉันแบบนั้นสิ ฉันปีนกำแพงเองได้สบายอยู่แล้ว" },
+    // Impa
+    { speaker: "Impa", en: "Sit, young one. The tea is hot, and the road to the north is cold.", th: "นั่งก่อนสิ ท่านลิงก์ ชายังร้อนอยู่ ส่วนทางขึ้นเหนือนั้นหนาวนัก" },
+    { speaker: "Impa", en: "Our village has kept this secret for a hundred years. I would not entrust it to just anyone.", th: "หมู่บ้านของข้าเก็บความลับนี้มาร้อยปีแล้ว ข้าจะไม่ฝากมันไว้กับใครง่ายๆ หรอก" },
+    { speaker: "Impa", en: "Rest well tonight. Tomorrow, you will need every ounce of the courage you carry.", th: "คืนนี้จงพักผ่อนให้เต็มที่ พรุ่งนี้ท่านจะต้องใช้ความกล้าหาญทั้งหมดที่ท่านมี" },
+    { speaker: "Impa", en: "The Guardians do not forget. Neither, I fear, does the Calamity.", th: "การ์เดียนไม่เคยลืม และข้าเกรงว่าหายนะก็เช่นกัน" },
+    // Purah
+    { speaker: "Purah", en: "Whoa, whoa, whoa! Don't touch that! It's still warm and I haven't named it yet!", th: "เฮ้ๆๆ อย่าแตะนะ! มันยังอุ่นอยู่เลย แล้วฉันก็ยังไม่ได้ตั้งชื่อให้มันด้วย!" },
+    { speaker: "Purah", en: "Sure, I look like a kid. But I'm older than your grandma's grandma, so listen up!", th: "ใช่ ฉันดูเหมือนเด็ก แต่ฉันแก่กว่าคุณยายของคุณยายของเธออีกนะ ฟังกันหน่อยสิ!" },
+    { speaker: "Purah", en: "I invented it last night. Or this morning. Time gets a little fuzzy when you're this brilliant!", th: "ฉันประดิษฐ์มันเมื่อคืนนี้ หรือเช้านี้นะ ความรู้สึกเรื่องเวลามันเบลอๆ เวลาอัจฉริยะแบบฉันน่ะ!" },
+    // Paya
+    { speaker: "Paya", en: "I made some tea. It is nothing special, but I hope it warms you a little.", th: "ฉันชงชามาให้ค่ะ ไม่ได้พิเศษอะไรหรอก แต่หวังว่ามันจะช่วยให้ท่านอุ่นขึ้นบ้างนะคะ" },
+    { speaker: "Paya", en: "Excuse me, Link... would it be all right if I came along? I promise I will not be a bother.", th: "ขอโทษนะคะ ท่านลิงก์... ถ้าฉันตามไปด้วยจะได้ไหมคะ ฉันสัญญาว่าจะไม่เป็นภาระเลยค่ะ" },
+    // Robbie
+    { speaker: "Robbie", en: "Behold! Three years of research, and the result is this magnificent, slightly smoking device!", th: "ดูนี่สิครับ! ผมวิจัยมาสามปี และผลลัพธ์ก็คืออุปกรณ์สุดอลังการที่มีควันออกมานิดหน่อยนี่แหละ!" },
+    { speaker: "Robbie", en: "Fascinating! Absolutely fascinating! Please, hand me that Guardian part, and do not touch anything!", th: "น่าทึ่งจริงๆ! น่าทึ่งสุดๆ! ขอชิ้นส่วนการ์เดียนนั่นหน่อยครับ แล้วห้ามแตะอะไรทั้งนั้นนะครับ!" },
+    // Mipha
+    { speaker: "Mipha", en: "You have been through so much already. Rest here a while, and let me tend to your wounds.", th: "ท่านผ่านอะไรมามากมายแล้ว พักอยู่ที่นี่สักครู่นะคะ แล้วให้ฉันดูแลบาดแผลให้" },
+    { speaker: "Mipha", en: "I am so glad you came. The river has been quiet without your laughter.", th: "ฉันดีใจจังที่ท่านมานะคะ สายน้ำเงียบเหงาไปเลยเมื่อไม่มีเสียงหัวเราะของท่าน" },
+    { speaker: "Mipha", en: "Please, do not worry about me. I am stronger than I look.", th: "ได้โปรดอย่าเป็นห่วงฉันเลยค่ะ ฉันเข้มแข็งกว่าที่ท่านเห็นนะ" },
+    // Daruk
+    { speaker: "Daruk", en: "Ha! A little rain never stopped a Goron. Come on, let's eat something big and hot!", th: "ฮ่า! ฝนตกนิดหน่อยหยุดชาวโกรอนไม่ได้หรอก มาเถอะ ไปหาอะไรกินใหญ่ๆ ร้อนๆ กัน!" },
+    { speaker: "Daruk", en: "Hah! Looks like the rocks are the ones getting a workout today!", th: "ฮ่า! วันนี้ดูท่าหินพวกนั้นจะเป็นฝ่ายได้ออกกำลังกายแทนซะแล้ว!" },
+    { speaker: "Daruk", en: "Don't worry about the others. Whatever comes, I've got your back, little buddy!", th: "ไม่ต้องห่วงคนอื่นหรอก ไม่ว่าอะไรจะมา ข้าคุ้มหลังให้เอง เจ้าหนูเอ๊ย!" },
+    // Revali
+    { speaker: "Revali", en: "Tch. I was flying circles around Hyrule Castle while you were still learning to walk.", th: "ชิ ตอนที่เจ้ายังหัดเดินอยู่ ข้าก็บินวนรอบปราสาทไฮรูลมาจนคล่องแล้ว" },
+    { speaker: "Revali", en: "Do try to keep your applause to a minimum. A true master does not need it.", th: "ช่วยเก็บเสียงปรบมือไว้บ้างก็ดีนะ ผู้เชี่ยวชาญตัวจริงไม่ต้องการสิ่งนั้นหรอก" },
+    { speaker: "Revali", en: "Even you must admit, that was a rather impressive display. Of me, naturally.", th: "แม้แต่เจ้าก็ต้องยอมรับว่าเมื่อกี้น่าประทับใจทีเดียว ของข้าน่ะ แน่นอนอยู่แล้ว" },
+    // Urbosa
+    { speaker: "Urbosa", en: "Come here, little one. Even a hero is allowed to rest his head now and then.", th: "มานี่สิ หนูน้อย ต่อให้เป็นผู้กล้าก็พักหัวสักหน่อยได้เหมือนกันนะ" },
+    { speaker: "Urbosa", en: "If that Calamity wants a fight, it will find a Gerudo waiting with a very sharp blade.", th: "ถ้าหายนะนั่นอยากสู้ มันจะเจอชาวเกอรูโดรออยู่พร้อมดาบที่คมมากๆ เลยล่ะ" },
+    { speaker: "Urbosa", en: "Hold your head high, little hero. A Gerudo never bows to fear.", th: "เงยหน้าขึ้นสิ วีรบุรุษตัวน้อย ชาวเกอรูโดไม่เคยก้มหัวให้ความกลัวหรอกนะ" },
+    // Sidon
+    { speaker: "Sidon", en: "Master Link! I have prepared a feast in your honor, and I will not accept no for an answer!", th: "ท่านลิงก์! ข้าเตรียมงานเลี้ยงเพื่อเชิดชูท่านไว้แล้ว และข้าจะไม่ยอมรับคำปฏิเสธเด็ดขาด!" },
+    { speaker: "Sidon", en: "Is it not splendid? Look how the water sparkles! Truly, the world is full of wonders!", th: "งดงามเหลือเกินใช่ไหมเล่า! ดูสิว่าสายน้ำระยิบระยับเพียงใด! โลกนี้เต็มไปด้วยสิ่งมหัศจรรย์จริงๆ!" },
+    { speaker: "Sidon", en: "Do not be modest, Link! Your deeds are worth a thousand songs!", th: "อย่าถ่อมตัวไปเลย ท่านลิงก์! วีรกรรมของท่านคู่ควรกับบทเพลงนับพัน!" },
+    // Kass (verse: keep the rhyme)
+    { speaker: "Kass", en: "The wind blows cold on the mountain's face,\nso rest your bones in this quiet place.", th: "ลมหนาวพัดโปรยบนยอดดอย\nพักกายสักน้อยอย่าเพิ่งไป" },
+    { speaker: "Kass", en: "Sing a song, sing it loud,\nfor the heroes of the crowd.", th: "ขับร้องบทเพลงให้ก้องไกล\nเพื่อวีรชนผู้ยิ่งใหญ่" },
+    { speaker: "Kass", en: "Oh, the road is long and the night is deep,\nyet the hero walks on, with promises to keep.", th: "ทางไกลแสนไกลและคืนแสนยาว\nวีรบุรุษก้าวเดินเคียงข้างดวงดาว" },
+    // Beedle
+    { speaker: "Beedle", en: "Hyah ha ha ha! Come on in, little guy! Today only, my prices are so low, I'm practically giving it away!", th: "ฮิยาฮาฮาฮา! เข้ามาเลยจ้ะเจ้าหนู! วันนี้วันเดียวเท่านั้น ราคาถูกจนเหมือนแจกฟรีเลยนะ!" },
+    { speaker: "Beedle", en: "Hyah ha ha ha! You drive a hard bargain, little guy! Fine, fine, I'll throw in a free arrow!", th: "ฮิยาฮาฮาฮา! ต่อราคาเก่งจริงๆ เลยนะเจ้าหนู! ก็ได้ๆ แถมลูกธนูให้ฟรีหนึ่งดอก!" },
+    { speaker: "Beedle", en: "Hyah ha ha ha! Business is booming, little guy! Take a look at my wares, you won't regret it!", th: "ฮิยาฮาฮาฮา! ช่วงนี้ขายดีสุดๆ เลยนะเจ้าหนู! เชิญดูของของฉันได้เลย รับรองไม่เสียใจแน่!" },
+    // Hestu
+    { speaker: "Hestu", en: "Yahaha! Shake, shake, shake! The more you shake, the happier I am!", th: "ยาฮาฮา! เขย่า เขย่า เขย่า! ยิ่งเขย่ามาก ฉันก็ยิ่งมีความสุข!" },
+    { speaker: "Hestu", en: "Yahaha! You are so slow! I have been waiting here since breakfast!", th: "ยาฮาฮา! ช้าจังเลย! ฉันรออยู่ตรงนี้ตั้งแต่มื้อเช้าแล้วนะ!" },
+    { speaker: "Hestu", en: "Yahaha! Found a seed, found a seed! Give it to me, and I will give you a bigger pouch!", th: "ยาฮาฮา! เจอเมล็ดแล้ว เจอเมล็ดแล้ว! เอามาให้ฉันสิ แล้วฉันจะให้กระเป๋าใบใหญ่ขึ้นเลย!" },
+    // King Rhoam
+    { speaker: "King Rhoam", en: "You have the strength, but strength alone will not save a kingdom. Wisdom must walk beside it.", th: "เจ้ามีพละกำลัง แต่กำลังเพียงลำพังไม่อาจช่วยราชอาณาจักรได้ ปัญญาต้องเดินเคียงข้างมันด้วย" },
+    { speaker: "King Rhoam", en: "I once sat upon a throne. Now I am only a voice. Listen well, for I will not repeat myself.", th: "ครั้งหนึ่งข้าเคยประทับบนบัลลังก์ บัดนี้เหลือเพียงเสียง จงฟังให้ดี เพราะข้าจะไม่พูดซ้ำ" },
+    { speaker: "King Rhoam", en: "A kingdom is built on trust. Do not squander the little that remains.", th: "ราชอาณาจักรสร้างขึ้นจากความไว้วางใจ อย่าได้สิ้นเปลืองสิ่งเล็กน้อยที่เหลืออยู่" },
+    // Great Deku Tree
+    { speaker: "Great Deku Tree", en: "Slowly, child. The forest has waited a thousand seasons, and it can wait a little longer.", th: "ช้าลงหน่อย เจ้าเด็กน้อย ป่าแห่งนี้รอมาพันฤดูกาลแล้ว รออีกสักนิดก็ไม่เป็นไร" },
+    { speaker: "Great Deku Tree", en: "Even the smallest seed carries the whole forest within it.", th: "แม้เมล็ดที่เล็กที่สุด ก็ยังซ่อนผืนป่าทั้งผืนไว้ภายใน" },
+    { speaker: "Great Deku Tree", en: "I have watched the stars turn for ten thousand years. You are a very small, very brave spark.", th: "ข้ามองดวงดาวหมุนวนมาหมื่นปี เจ้าเป็นประกายไฟดวงเล็กๆ ที่กล้าหาญยิ่งนัก" },
+    // No speaker: tutorial text, shouts, numbers, a sentence continuing from a previous box
+    { en: "Hold ZL to aim, then press ZR to throw. You have 3 bombs left.", th: "กด ZL ค้างเพื่อเล็ง แล้วกด ZR เพื่อขว้าง เหลือระเบิดอีก 3 ลูก" },
+    { en: "Welcome to the Sheikah Tower. Press A to look at the map.", th: "ยินดีต้อนรับสู่หอคอยชีคาห์ กด A เพื่อดูแผนที่" },
+    { en: "...and that is why the bridge was never finished.", th: "...และนั่นคือเหตุผลที่สะพานไม่เคยสร้างเสร็จ" },
+    { en: "Hey! Over here!", th: "เฮ้! ทางนี้!" },
+    { en: "That will be 30 Rupees. Thank you!", th: "ทั้งหมด 30 รูปี ขอบคุณจ้ะ!" },
+  ],
 };

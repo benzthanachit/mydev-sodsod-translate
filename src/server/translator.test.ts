@@ -15,9 +15,14 @@ const profile: GameProfile = {
 
 const pricing = { inputPerMillion: 0.3, outputPerMillion: 2.5 };
 
+const withExamples: GameProfile = {
+  ...profile,
+  examples: [{ speaker: "Impa", en: "Sit down.", th: "นั่งก่อนเถิด" }],
+};
+
 function setup(
   script: Array<string | { usage: { inputTokens: number; outputTokens: number } }>,
-  opts: { dailyBudgetUsd?: number; minIntervalMs?: number; fail?: boolean } = {},
+  opts: { dailyBudgetUsd?: number; minIntervalMs?: number; fail?: boolean; profile?: GameProfile } = {},
 ) {
   const calls: LlmRequest[] = [];
   const llm: LlmClient = {
@@ -39,7 +44,7 @@ function setup(
     now: () => t,
   });
   const sessions = new SessionStore({ maxTurns: 5, idleTtlMs: 60_000, now: () => t });
-  const translator = new Translator({ llm, profile, budget, sessions, defaultNameStyle: "thai" });
+  const translator = new Translator({ llm, profile: opts.profile ?? profile, budget, sessions, defaultNameStyle: "thai" });
   return { translator, calls, budget, sessions, advance: (ms: number) => (t += ms) };
 }
 
@@ -161,6 +166,63 @@ describe("Translator.translate", () => {
     await collect(translator.translate({ sessionId: "s", text: "Attack 12", mode: "screen" }));
     expect(calls[0]!.maxOutputTokens).toBeGreaterThanOrEqual(1000);
     expect(calls[0]!.mediaResolution).toBe("high");
+  });
+
+  it("dialogue: asks for the cached prompt (with examples) and carries a plain fallback", async () => {
+    const { translator, calls } = setup(FULL, { profile: withExamples });
+    await collect(translator.translate({ sessionId: "s", text: "Hi." }));
+    expect(calls[0]!.cacheSystemInstruction).toBe(true);
+    expect(calls[0]!.systemInstruction).toContain("Examples of the expected voice");
+    expect(calls[0]!.fallbackSystemInstruction).toBeDefined();
+    expect(calls[0]!.fallbackSystemInstruction).not.toContain("Examples of the expected voice");
+  });
+
+  it("does not ask for caching without examples, in screen mode, or with english names", async () => {
+    const plain = setup(FULL);
+    await collect(plain.translator.translate({ sessionId: "s", text: "Hi." }));
+    expect(plain.calls[0]!.cacheSystemInstruction).toBeFalsy();
+
+    const screen = setup(FULL, { profile: withExamples });
+    await collect(screen.translator.translate({ sessionId: "s", text: "Attack 5", mode: "screen" }));
+    expect(screen.calls[0]!.cacheSystemInstruction).toBeFalsy();
+    expect(screen.calls[0]!.systemInstruction).not.toContain("Examples of the expected voice");
+
+    const eng = setup(FULL, { profile: withExamples });
+    await collect(eng.translator.translate({ sessionId: "s", text: "Hi.", nameStyle: "english" }));
+    expect(eng.calls[0]!.cacheSystemInstruction).toBeFalsy();
+  });
+
+  it("flags a box that repeats the previous one (a wasted call) and keeps history clean", async () => {
+    const { translator, sessions } = setup(FULL);
+    const first = await collect(translator.translate({ sessionId: "s", text: "Hi." }));
+    expect(first[first.length - 1]!.duplicate).toBeUndefined();
+    const second = await collect(translator.translate({ sessionId: "s", text: "Hi." }));
+    expect(second[second.length - 1]!.duplicate).toBe(true);
+    expect(sessions.getHistory("s")).toHaveLength(1);
+  });
+
+  it("compares boxes ignoring case and spacing", async () => {
+    const { translator, sessions } = setup(FULL); // the model answers EN: "Hi."
+    sessions.addTurn("s", { en: "  HI.  ", th: "สวัสดี" });
+    const updates = await collect(translator.translate({ sessionId: "s", text: "x" }));
+    expect(updates[updates.length - 1]!.duplicate).toBe(true);
+  });
+
+  it("does not flag a different box, and never flags screen text", async () => {
+    const { translator } = setup(FULL);
+    await collect(translator.translate({ sessionId: "s", text: "Hi." }));
+    const screen = await collect(translator.translate({ sessionId: "s", text: "Hi.", mode: "screen" }));
+    expect(screen[screen.length - 1]!.duplicate).toBeUndefined();
+  });
+
+  it("lets a dialogue request choose the image detail, but screen mode always reads at high", async () => {
+    const low = setup(FULL);
+    await collect(low.translator.translate({ sessionId: "s", text: "Hi.", imageDetail: "low" }));
+    expect(low.calls[0]!.mediaResolution).toBe("low");
+
+    const screen = setup(FULL);
+    await collect(screen.translator.translate({ sessionId: "s", text: "Hi.", mode: "screen", imageDetail: "low" }));
+    expect(screen.calls[0]!.mediaResolution).toBe("high");
   });
 
   it("dialogue mode leaves output limits to the client defaults", async () => {

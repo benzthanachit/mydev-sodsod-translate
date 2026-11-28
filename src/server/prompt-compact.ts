@@ -91,6 +91,16 @@ export function buildCompactPrompt(profile: GameProfile, input: CompactInput): {
     system.push(`Speaker style: ${name}: ${character.style}`);
   }
 
+  // Small on-device models benefit most from a couple of worked examples of this very speaker.
+  if (!screen && input.speaker && input.nameStyle === "thai") {
+    const who = input.speaker.trim().toLowerCase();
+    const own = (profile.examples ?? []).filter((e) => e.speaker?.toLowerCase() === who).slice(0, 2);
+    if (own.length > 0) {
+      const lines = own.map((e) => `- "${e.en.replaceAll("\n", " / ")}" → ${e.th.replaceAll("\n", " / ")}`);
+      system.push(`Examples of how ${input.speaker} sounds:\n${lines.join("\n")}`);
+    }
+  }
+
   const user: string[] = [];
   if (!screen && input.history.length > 0) {
     const lines = input.history.map((t) => `- ${t.speaker ? `${t.speaker}: ` : ""}"${t.en}" → ${t.th}`);

@@ -1,8 +1,9 @@
 import type { BudgetGuard } from "./budget";
+import type { MediaResolutionName } from "./config";
 import type { SessionStore } from "./history";
 import type { LlmClient, LlmRequest } from "./llm";
 import { parseModelOutput, type ParsedOutput } from "./parse";
-import { buildSystemInstruction, buildUserPrompt } from "./prompt";
+import { buildSystemPrompts, buildUserPrompt } from "./prompt";
 import type { GameProfile, NameStyle, TranslateMode, Usage } from "./types";
 
 export type TranslateErrorCode = "bad_request" | "rate_limited" | "budget_exceeded" | "upstream_error";
@@ -29,10 +30,16 @@ export interface TranslateRequest {
   nameStyle?: NameStyle;
   /** dialogue (default) or screen (quests / item details: many lines, no history). */
   mode?: TranslateMode;
+  /** How closely to read the image in dialogue mode (lower = fewer tokens). Screen mode always uses high. */
+  imageDetail?: MediaResolutionName;
 }
+
+const normalizeBox = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
 export interface TranslateUpdate extends ParsedOutput {
   done: boolean;
+  /** This box has the same source text as the previous one: the call was wasted. */
+  duplicate?: boolean;
   usage?: Usage & { costUsd: number };
 }
 
@@ -74,14 +81,20 @@ export class Translator {
     // Screen text (quests, items) is not part of the conversation: no history in, none out.
     const screen = req.mode === "screen";
     const history = screen ? [] : sessions.getHistory(req.sessionId);
+    const prompts = buildSystemPrompts(profile, {
+      nameStyle: req.nameStyle ?? this.deps.defaultNameStyle,
+      mode: req.mode,
+    });
     const llmReq: LlmRequest = {
-      systemInstruction: buildSystemInstruction(profile, {
-        nameStyle: req.nameStyle ?? this.deps.defaultNameStyle,
-        mode: req.mode,
-      }),
+      systemInstruction: prompts.system,
+      ...(prompts.cacheable ? { cacheSystemInstruction: true, fallbackSystemInstruction: prompts.fallback } : {}),
       userPrompt: buildUserPrompt({ text: req.text, history, mode: req.mode }),
       image: req.image,
-      ...(screen ? { maxOutputTokens: SCREEN_MAX_OUTPUT_TOKENS, mediaResolution: "high" as const } : {}),
+      ...(screen
+        ? { maxOutputTokens: SCREEN_MAX_OUTPUT_TOKENS, mediaResolution: "high" as const }
+        : req.imageDetail
+          ? { mediaResolution: req.imageDetail }
+          : {}),
     };
 
     let raw = "";
@@ -107,14 +120,19 @@ export class Translator {
     const usage = reported ?? this.estimateUsage(llmReq, raw);
     const costUsd = budget.record(usage);
 
-    if (!screen && !final.noText && final.th) {
+    // The same source text as the previous box means the frame detector sent a repeat.
+    const previous = history[history.length - 1];
+    const duplicate =
+      !screen && !final.noText && final.en !== "" && previous !== undefined && normalizeBox(previous.en) === normalizeBox(final.en);
+
+    if (!screen && !final.noText && final.th && !duplicate) {
       sessions.addTurn(req.sessionId, {
         speaker: final.speaker,
         en: final.en || req.text || "",
         th: final.th,
       });
     }
-    yield { ...final, done: true, usage: { ...usage, costUsd } };
+    yield { ...final, done: true, ...(duplicate ? { duplicate: true } : {}), usage: { ...usage, costUsd } };
   }
 
   /** Used only when the API reports no usage, so the spend cap never silently fails open. */

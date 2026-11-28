@@ -22,6 +22,28 @@ describe("estimateCostUsd", () => {
     expect(cost).toBeCloseTo(2.8, 10);
   });
 
+  it("bills cached input tokens at the cached rate", () => {
+    const p = { ...pricing, cachedInputPerMillion: 0.03 };
+    const cost = estimateCostUsd({ inputTokens: 1000, outputTokens: 0, cachedTokens: 600 }, p);
+    expect(cost).toBeCloseTo((400 * 0.3 + 600 * 0.03) / 1e6, 12);
+  });
+
+  it("treats cached tokens as normal input when no cached rate is configured", () => {
+    const cost = estimateCostUsd({ inputTokens: 1000, outputTokens: 0, cachedTokens: 600 }, pricing);
+    expect(cost).toBeCloseTo((1000 * 0.3) / 1e6, 12);
+  });
+
+  it("never lets cached tokens exceed the input total", () => {
+    const p = { ...pricing, cachedInputPerMillion: 0.03 };
+    const cost = estimateCostUsd({ inputTokens: 100, outputTokens: 0, cachedTokens: 900 }, p);
+    expect(cost).toBeCloseTo((100 * 0.03) / 1e6, 12);
+  });
+
+  it("bills tokens written into a new cache at the normal input rate", () => {
+    const cost = estimateCostUsd({ inputTokens: 100, outputTokens: 0, cacheWriteTokens: 5000 }, pricing);
+    expect(cost).toBeCloseTo((5100 * 0.3) / 1e6, 12);
+  });
+
   it("is zero for zero usage", () => {
     expect(estimateCostUsd({ inputTokens: 0, outputTokens: 0 }, pricing)).toBe(0);
   });

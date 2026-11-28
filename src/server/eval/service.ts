@@ -1,7 +1,7 @@
 import type { BudgetGuard } from "../budget";
 import type { LlmClient, LlmRequest } from "../llm";
 import { parseModelOutput } from "../parse";
-import { buildSystemInstruction, buildUserPrompt } from "../prompt";
+import { buildSystemPrompts, buildUserPrompt } from "../prompt";
 import { buildCompactPrompt } from "../prompt-compact";
 import type { GameProfile, NameStyle, TranslateMode } from "../types";
 import { EVAL_CASES, type EvalCase } from "./cases";
@@ -101,7 +101,10 @@ export class EvalService {
         prompt = `${p.system}\n\n---\n\n${p.user}`;
       } else {
         const req = this.fullRequest(c);
-        prompt = `${req.systemInstruction}\n\n---\n\n${req.userPrompt}`;
+        // The pasted prompt is the plain one: the cached examples would roughly double its size,
+        // which matters on a phone, and they are Gemini-side cost tricks rather than the task.
+        const system = req.fallbackSystemInstruction ?? req.systemInstruction;
+        prompt = `${system}\n\n---\n\n${req.userPrompt}`;
       }
       return { id: c.id, label: c.label, mode: c.mode, speaker: c.speaker, source: c.source, prompt };
     });
@@ -155,8 +158,10 @@ export class EvalService {
   /** The request the real app would send for this case: Gemini's answer to it is the yardstick. */
   private fullRequest(c: EvalCase): LlmRequest {
     const { profile, nameStyle } = this.deps;
+    const prompts = buildSystemPrompts(profile, { nameStyle, mode: c.mode });
     return {
-      systemInstruction: buildSystemInstruction(profile, { nameStyle, mode: c.mode }),
+      systemInstruction: prompts.system,
+      ...(prompts.cacheable ? { cacheSystemInstruction: true, fallbackSystemInstruction: prompts.fallback } : {}),
       userPrompt: buildUserPrompt({
         text: c.source,
         history: c.history ?? [],

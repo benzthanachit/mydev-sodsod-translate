@@ -11,8 +11,13 @@ export interface Turn {
 }
 
 export interface Usage {
+  /** All prompt tokens, including any served from the cache. */
   inputTokens: number;
   outputTokens: number;
+  /** How many of inputTokens came from the prompt cache (billed at the cached rate). */
+  cachedTokens?: number;
+  /** Tokens written into a newly created cache by this call (billed once, at the input rate). */
+  cacheWriteTokens?: number;
 }
 
 export interface GlossaryEntry {
@@ -28,6 +33,13 @@ export interface CharacterNote {
   style: string;
 }
 
+/** A worked example of the expected Thai for one line (few-shot). */
+export interface StyleExample {
+  speaker?: string;
+  en: string;
+  th: string;
+}
+
 /** Everything the model needs to know about one game. */
 export interface GameProfile {
   title: string;
@@ -35,4 +47,9 @@ export interface GameProfile {
   rules: string[];
   glossary: GlossaryEntry[];
   characters: CharacterNote[];
+  /**
+   * Few-shot examples of in-character Thai. They are only sent as part of the cached prompt
+   * (cached tokens are billed at a fraction of normal input), never in the plain fallback.
+   */
+  examples?: StyleExample[];
 }
