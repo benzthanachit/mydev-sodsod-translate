@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { createApp } from "./app";
 import { BudgetGuard } from "./budget";
 import { loadConfig } from "./config";
+import { EvalService } from "./eval/service";
 import { FakeLlm } from "./fake-llm";
 import { botw } from "./game/botw";
 import { GeminiLlm } from "./gemini";
@@ -41,7 +42,9 @@ const translator = new Translator({
 });
 
 const app = new Hono();
-app.route("/", createApp({ translator, budget, sessions, config }));
+const evaluator = new EvalService({ llm, profile: botw, budget, nameStyle: config.nameStyle });
+
+app.route("/", createApp({ translator, budget, sessions, config, evaluator }));
 app.use("/*", serveStatic({ root: "./dist/web" }));
 
 const server = serve({ fetch: app.fetch, port: config.port }, (info) => {

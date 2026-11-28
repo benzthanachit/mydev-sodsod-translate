@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="th">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0d10" />
+    <title>Sodsod Eval</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <a href="./">← กลับหน้าแปล</a>
+        <h1 class="eval-title">ชุดทดสอบโมเดลในเครื่อง</h1>
+        <p class="tip">
+          คัดลอก prompt → วางในโมเดลบนเครื่อง (เช่น Google AI Edge Gallery) → วางคำตอบกลับมา →
+          ระบบตรวจกฎตายตัวและเทียบกับ Gemini ที่ตอบ prompt เดียวกัน
+        </p>
+      </header>
+
+      <section class="panel eval-settings">
+        <label>ชื่อโมเดลที่ทดสอบ <input id="evModel" placeholder="เช่น gemma-4-e2b" /></label>
+        <label
+          >รูปแบบ prompt
+          <select id="evVariant">
+            <option value="full">เต็ม (เหมือนที่ส่งให้ Gemini ~1.9k token)</option>
+            <option value="compact">compact (สั้น เลือกเฉพาะศัพท์/ตัวละครที่เกี่ยวข้อง ตอบเป็นไทยล้วน)</option>
+          </select>
+        </label>
+        <label>รหัสผ่านแอพ <input type="password" id="evSecret" autocomplete="off" placeholder="APP_SECRET" /></label>
+        <label class="chk"><input type="checkbox" id="evJudge" checked /> ให้ Gemini ช่วยให้คะแนนเทียบ (~$0.001 ต่อเคส)</label>
+      </section>
+
+      <section class="panel eval-summary" id="evSummary" aria-live="polite"></section>
+      <div class="controls">
+        <button id="evExport">คัดลอกผลสรุป (JSON)</button>
+        <button id="evClear">ล้างผลของโมเดลนี้</button>
+        <span class="status" id="evStatus"></span>
+      </div>
+
+      <section id="evCases" class="eval-cases"></section>
+    </main>
+    <script type="module" src="./eval.ts"></script>
+  </body>
+</html>

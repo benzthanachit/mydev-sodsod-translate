@@ -90,6 +90,21 @@ describe("BudgetGuard", () => {
     expect(guard.check("s1").ok).toBe(false);
   });
 
+  it("checkBudgetOnly ignores the per-session rate limit", () => {
+    const { guard } = makeGuard({ minIntervalMs: 10_000 });
+    guard.markStart("s1");
+    expect(guard.check("s1").ok).toBe(false);
+    expect(guard.checkBudgetOnly().ok).toBe(true);
+  });
+
+  it("checkBudgetOnly still blocks once the daily budget is spent", () => {
+    const { guard } = makeGuard({ dailyBudgetUsd: 0.01 });
+    guard.record({ inputTokens: 0, outputTokens: 4000 });
+    const r = guard.checkBudgetOnly();
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toBe("budget_exceeded");
+  });
+
   it("exposes the budget and a remaining amount in the snapshot", () => {
     const { guard } = makeGuard({ dailyBudgetUsd: 1 });
     guard.record({ inputTokens: 1_000_000, outputTokens: 0 });

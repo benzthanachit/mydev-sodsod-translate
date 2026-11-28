@@ -97,6 +97,16 @@ describe("buildUserPrompt", () => {
     expect(p).toContain("Hyah ha ha ha!");
   });
 
+  it("tells the model who is speaking when the speaker is known", () => {
+    const p = buildUserPrompt({ text: "Hi.", history: [], speaker: "Impa" });
+    expect(p).toContain("Speaker shown on screen: Impa");
+  });
+
+  it("does not mention a speaker when unknown or in screen mode", () => {
+    expect(buildUserPrompt({ text: "Hi.", history: [] })).not.toContain("Speaker shown");
+    expect(buildUserPrompt({ text: "Hi.", history: [], speaker: "Impa", mode: "screen" })).not.toContain("Speaker shown");
+  });
+
   it("omits the history section when there is none", () => {
     expect(buildUserPrompt({ history: [] })).not.toContain("Recent lines");
   });

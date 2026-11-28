@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { FakeLlm } from "./fake-llm";
 import { parseModelOutput } from "./parse";
+import { JUDGE_SYSTEM, parseJudgeResult } from "./eval/judge";
 
 async function run(llm: FakeLlm, req: Parameters<FakeLlm["stream"]>[0]) {
   let text = "";
@@ -25,6 +26,11 @@ describe("FakeLlm (offline stand-in for local UI testing)", () => {
     const chunks: string[] = [];
     for await (const c of new FakeLlm(0).stream({ systemInstruction: "s", userPrompt: "x" })) chunks.push(c.text);
     expect(chunks.length).toBeGreaterThan(2);
+  });
+
+  it("answers evaluator prompts with valid judge JSON so the eval kit can be exercised offline", async () => {
+    const { text } = await run(new FakeLlm(0), { systemInstruction: JUDGE_SYSTEM, userPrompt: "Translation A: x\n\nTranslation B: y" });
+    expect(parseJudgeResult(text, false)).toBeDefined();
   });
 
   it("also handles image input, counting image tokens", async () => {

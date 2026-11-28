@@ -16,7 +16,7 @@ export interface SystemOptions {
   mode?: TranslateMode;
 }
 
-function nameRule(nameStyle: NameStyle): string {
+export function nameRule(nameStyle: NameStyle): string {
   return nameStyle === "thai"
     ? "Write character, place and item names in Thai script, following the glossary. For names not in the glossary, transliterate them into Thai script."
     : "Keep all proper nouns (characters, places, items) in Latin script exactly as written, even inside Thai sentences. Translate everything else.";
@@ -106,10 +106,12 @@ export interface UserPromptInput {
   text?: string;
   history: Turn[];
   mode?: TranslateMode;
+  /** Speaker name when it is already known (e.g. read from the name label). Dialogue only. */
+  speaker?: string;
 }
 
 /** The per-call part of the prompt: recent lines (dialogue only) + what to translate now. */
-export function buildUserPrompt({ text, history, mode }: UserPromptInput): string {
+export function buildUserPrompt({ text, history, mode, speaker }: UserPromptInput): string {
   const screen = mode === "screen";
   const parts: string[] = [];
 
@@ -120,6 +122,8 @@ export function buildUserPrompt({ text, history, mode }: UserPromptInput): strin
     });
     parts.push(`Recent lines (oldest first):\n${lines.join("\n")}`);
   }
+
+  if (!screen && speaker) parts.push(`Speaker shown on screen: ${speaker}`);
 
   if (text !== undefined) {
     parts.push(`Translate this source text now:\n${text}`);

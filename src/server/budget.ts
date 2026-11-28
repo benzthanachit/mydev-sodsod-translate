@@ -66,6 +66,15 @@ export class BudgetGuard {
     return { ok: true };
   }
 
+  /** Daily-budget check only (no per-session rate limit), for internal tooling such as the eval kit. */
+  checkBudgetOnly(): GuardResult {
+    this.rollover();
+    if (this.spentUsd >= this.o.dailyBudgetUsd) {
+      return { ok: false, reason: "budget_exceeded", retryAfterMs: this.msUntilNextDay() };
+    }
+    return { ok: true };
+  }
+
   markStart(sessionId: string): void {
     const now = this.o.now();
     this.lastStart.set(sessionId, now);

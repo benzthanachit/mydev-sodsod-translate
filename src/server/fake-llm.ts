@@ -1,3 +1,4 @@
+import { JUDGE_SYSTEM } from "./eval/judge";
 import type { LlmChunk, LlmClient, LlmRequest } from "./llm";
 
 const MARKER = "Translate this source text now:\n";
@@ -12,7 +13,10 @@ export class FakeLlm implements LlmClient {
   async *stream(req: LlmRequest, signal?: AbortSignal): AsyncIterable<LlmChunk> {
     const i = req.userPrompt.indexOf(MARKER);
     const en = i >= 0 ? req.userPrompt.slice(i + MARKER.length).trim() : "(demo) The dialogue box text";
-    const full = `SPEAKER: Impa\nEN: ${en}\nTH: [ทดลอง] นี่คือคำแปลจำลองของ: ${en}`;
+    const full =
+      req.systemInstruction === JUDGE_SYSTEM
+        ? '{"A":{"accuracy":3,"fluency":4,"voice":3,"glossary":4},"B":{"accuracy":5,"fluency":5,"voice":4,"glossary":5},"comment":"(demo) B reads more naturally."}'
+        : `SPEAKER: Impa\nEN: ${en}\nTH: [ทดลอง] นี่คือคำแปลจำลองของ: ${en}`;
 
     const size = 8;
     for (let p = 0; p < full.length; p += size) {

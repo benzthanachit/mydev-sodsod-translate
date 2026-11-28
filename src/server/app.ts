@@ -4,6 +4,7 @@ import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { BudgetGuard } from "./budget";
+import { EvalError, type EvalVariant, type PackItem, type ScoreInput, type ScoreResult } from "./eval/service";
 import type { SessionStore } from "./history";
 import { TranslateError, type TranslateRequest, type TranslateUpdate } from "./translator";
 import type { NameStyle, TranslateMode } from "./types";
@@ -13,6 +14,11 @@ export interface AppDeps {
   budget: BudgetGuard;
   sessions: SessionStore;
   config: { appSecret?: string; maxImageBytes: number; geminiModel: string };
+  /** The on-device model test kit. Its routes only exist when this is provided. */
+  evaluator?: {
+    pack(variant: EvalVariant): PackItem[];
+    score(input: ScoreInput): Promise<ScoreResult>;
+  };
 }
 
 const SESSION_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -94,8 +100,43 @@ function parseTranslateRequest(body: unknown, maxImageBytes: number): TranslateR
   return req;
 }
 
+const EVAL_STATUS: Record<EvalError["code"], ContentfulStatusCode> = {
+  unknown_case: 404,
+  budget_exceeded: 429,
+  upstream_error: 502,
+};
+
+const CASE_ID = /^[a-z0-9-]{1,64}$/;
+const MAX_EVAL_OUTPUT_CHARS = 6000;
+
+function parseVariant(raw: unknown): EvalVariant {
+  if (raw === undefined) return "full";
+  if (raw === "full" || raw === "compact") return raw;
+  throw new HttpError(400, "bad_request", 'variant must be "full" or "compact".');
+}
+
+function parseScoreRequest(body: unknown): ScoreInput {
+  if (typeof body !== "object" || body === null) throw new HttpError(400, "bad_request", "Body must be a JSON object.");
+  const b = body as Record<string, unknown>;
+  if (typeof b.caseId !== "string" || !CASE_ID.test(b.caseId)) {
+    throw new HttpError(400, "bad_request", "caseId must be lowercase letters, digits or -.");
+  }
+  if (typeof b.output !== "string" || b.output.trim() === "" || b.output.length > MAX_EVAL_OUTPUT_CHARS) {
+    throw new HttpError(400, "bad_request", `output must be a non-empty string up to ${MAX_EVAL_OUTPUT_CHARS} chars.`);
+  }
+  if (b.judge !== undefined && typeof b.judge !== "boolean") {
+    throw new HttpError(400, "bad_request", "judge must be a boolean.");
+  }
+  return { caseId: b.caseId, variant: parseVariant(b.variant), output: b.output, judge: b.judge };
+}
+
 function errorResponse(c: Context, err: unknown) {
   if (err instanceof HttpError) return c.json({ error: err.code, message: err.message }, err.status);
+  if (err instanceof EvalError) {
+    const headers: Record<string, string> = {};
+    if (err.retryAfterMs !== undefined) headers["Retry-After"] = String(Math.ceil(err.retryAfterMs / 1000));
+    return c.json({ error: err.code, message: err.message, retryAfterMs: err.retryAfterMs }, EVAL_STATUS[err.code], headers);
+  }
   if (err instanceof TranslateError) {
     const headers: Record<string, string> = {};
     if (err.retryAfterMs !== undefined) headers["Retry-After"] = String(Math.ceil(err.retryAfterMs / 1000));
@@ -128,6 +169,27 @@ export function createApp(deps: AppDeps): Hono {
   });
 
   app.get("/api/usage", (c) => c.json({ ...budget.snapshot(), model: config.geminiModel }));
+
+  const { evaluator } = deps;
+  if (evaluator) {
+    app.get("/api/eval/pack", (c) => {
+      try {
+        const variant = parseVariant(c.req.query("variant"));
+        return c.json({ variant, cases: evaluator.pack(variant) });
+      } catch (err) {
+        return errorResponse(c, err);
+      }
+    });
+
+    app.post("/api/eval/score", async (c) => {
+      try {
+        const input = parseScoreRequest(await readJson(c));
+        return c.json(await evaluator.score(input));
+      } catch (err) {
+        return errorResponse(c, err);
+      }
+    });
+  }
 
   app.post("/api/reset", async (c) => {
     try {
