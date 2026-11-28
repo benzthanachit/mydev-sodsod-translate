@@ -9,6 +9,9 @@ import { parsePrefs, serializePrefs, type UiPrefs } from "./prefs";
 import { STAGES, detectorStage, type Stage } from "./stage";
 import { AutoTuner } from "./autotune";
 import { boxViewLayout } from "./view";
+import { QUALITY_LABEL, cameraConstraints, type CameraQuality } from "./camera-quality";
+import { IDLE_STOP_CHOICES } from "./prefs";
+import { shouldAutoStop } from "./idle";
 
 type Mode = "dialogue" | "screen";
 
@@ -27,6 +30,9 @@ const stageLabelEl = $("stageLabel");
 const btnFull = $<HTMLButtonElement>("btnFull");
 const btnViewCamera = $<HTMLButtonElement>("viewCamera");
 const btnViewBox = $<HTMLButtonElement>("viewBox");
+const btnViewNone = $<HTMLButtonElement>("viewNone");
+const selQuality = $<HTMLSelectElement>("selQuality");
+const selIdle = $<HTMLSelectElement>("selIdle");
 const btnAutoBox = $<HTMLButtonElement>("btnAutoBox");
 const btnUndoBox = $<HTMLButtonElement>("btnUndoBox");
 const camTools = $("camTools");
@@ -344,6 +350,10 @@ function applyPrefs() {
   btnViewBox.classList.toggle("active", prefs.view === "box");
   btnViewCamera.setAttribute("aria-pressed", String(prefs.view === "camera"));
   btnViewBox.setAttribute("aria-pressed", String(prefs.view === "box"));
+  btnViewNone.classList.toggle("active", prefs.view === "none");
+  btnViewNone.setAttribute("aria-pressed", String(prefs.view === "none"));
+  selQuality.value = prefs.cameraQuality;
+  selIdle.value = String(prefs.idleStopMin);
   rngFont.value = String(prefs.fontScale);
   outFont.textContent = prefs.fontScale.toFixed(1);
   selContrast.value = prefs.contrast;
@@ -496,21 +506,15 @@ document.querySelectorAll<HTMLButtonElement>("[data-preset]").forEach((btn) => {
 
 // ---- camera + analysis loop ------------------------------------------------
 async function startCamera() {
-  stream = await navigator.mediaDevices.getUserMedia({
-    video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
-    audio: false,
-  });
+  stream = await navigator.mediaDevices.getUserMedia(cameraConstraints(prefs.cameraQuality));
   video.srcObject = stream;
   await video.play();
   hint.hidden = true;
   updateGeometry();
   sizeOverlay();
   setupCameraTools();
-  try {
-    await navigator.wakeLock?.request("screen");
-  } catch {
-    /* not critical */
-  }
+  await holdScreenOn();
+  lastActiveAt = performance.now();
   btnCamera.textContent = "ปิดกล้อง";
   btnNow.disabled = false;
   void warmUp();
@@ -519,11 +523,38 @@ async function startCamera() {
   setStage("idle", "กล้องพร้อม: ปรับกรอบให้คลุมข้อความที่ต้องการแปล", 3000);
 }
 
+/** Keep the screen awake only while the camera runs; the browser drops the lock whenever the page is hidden. */
+let wakeLock: WakeLockSentinel | undefined;
+async function holdScreenOn() {
+  try {
+    wakeLock = (await navigator.wakeLock?.request("screen")) ?? undefined;
+  } catch {
+    /* not critical */
+  }
+}
+function releaseScreen() {
+  void wakeLock?.release().catch(() => {});
+  wakeLock = undefined;
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && stream) {
+    void holdScreenOn();
+    if (!stream.active || stream.getVideoTracks().every((t) => t.readyState === "ended")) {
+      stopCamera();
+      void startCamera().catch(() => setStage("error", "กล้องหลุดและเปิดใหม่ไม่ได้ กดเปิดกล้องอีกครั้ง", 8000));
+    }
+  }
+});
+
+/** When something last happened (text changing, a translation, a button press): for stopping an unattended camera. */
+let lastActiveAt = 0;
+
 function stopCamera() {
   if (timer) window.clearInterval(timer);
   timer = undefined;
   stream?.getTracks().forEach((t) => t.stop());
   stream = undefined;
+  releaseScreen();
   video.srcObject = null;
   hint.hidden = false;
   btnCamera.textContent = "เปิดกล้อง";
@@ -569,6 +600,12 @@ function analyze() {
   const gray = toGray(probeCtx.getImageData(0, 0, probe.width, probe.height).data);
   const r = detector.push(gray, performance.now());
   tuner.observe(r.changed);
+  if (r.action !== "idle") lastActiveAt = performance.now();
+  if (shouldAutoStop({ lastActiveAt, now: performance.now(), afterMin: prefs.idleStopMin })) {
+    stopCamera();
+    setStage("off", `หยุดกล้องเอง: ไม่มีข้อความใหม่ ${prefs.idleStopMin} นาที กด “เปิดกล้อง” เพื่อเล่นต่อ`);
+    return;
+  }
   if (++analyzedFrames % 20 === 0) syncTuned();
   if (!inFlight && performance.now() >= holdStageUntil) {
     setStage(detectorStage(r.action), `${STAGES[detectorStage(r.action)].label} · เปลี่ยน ${(r.changed * 100).toFixed(2)}%`);
@@ -686,6 +723,20 @@ function setView(view: UiPrefs["view"]) {
 }
 btnViewCamera.addEventListener("click", () => setView("camera"));
 btnViewBox.addEventListener("click", () => setView("box"));
+btnViewNone.addEventListener("click", () => setView("none"));
+
+for (const q of Object.keys(QUALITY_LABEL) as CameraQuality[]) selQuality.append(new Option(QUALITY_LABEL[q], q));
+selQuality.addEventListener("change", async () => {
+  updatePrefs({ cameraQuality: selQuality.value as CameraQuality });
+  if (stream) {
+    stopCamera();
+    await startCamera().catch((e) => setStage("error", `เปิดกล้องไม่ได้: ${e instanceof Error ? e.message : String(e)}`, 6000));
+  }
+});
+selIdle.addEventListener("change", () => {
+  const v = Number(selIdle.value);
+  if ((IDLE_STOP_CHOICES as readonly number[]).includes(v)) updatePrefs({ idleStopMin: v });
+});
 btnFull.addEventListener("click", () => setLayout(layout === "full" ? "normal" : "full"));
 video.addEventListener("resize", updateGeometry);
 

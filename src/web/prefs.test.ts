@@ -8,7 +8,7 @@ describe("parsePrefs", () => {
   });
 
   it("round-trips what it saves", () => {
-    const p = { view: "box", fontScale: 1.6, contrast: "high", showEnglish: false, haptics: false } as const;
+    const p = { view: "none", fontScale: 1.6, contrast: "high", showEnglish: false, haptics: false, cameraQuality: "saver", idleStopMin: 30 } as const;
     expect(parsePrefs(serializePrefs(p))).toEqual(p);
   });
 
@@ -24,6 +24,18 @@ describe("parsePrefs", () => {
   it("keeps the font size within a readable range", () => {
     expect(parsePrefs(JSON.stringify({ fontScale: 99 })).fontScale).toBe(FONT_SCALE_MAX);
     expect(parsePrefs(JSON.stringify({ fontScale: 0.01 })).fontScale).toBe(FONT_SCALE_MIN);
+  });
+
+  it("defaults to a cooler camera setting and stops the camera after 15 idle minutes", () => {
+    expect(DEFAULT_PREFS.cameraQuality).toBe("balanced");
+    expect(DEFAULT_PREFS.idleStopMin).toBe(15);
+  });
+
+  it("only accepts the known camera presets and idle times", () => {
+    const p = parsePrefs(JSON.stringify({ cameraQuality: "ultra", idleStopMin: 7 }));
+    expect(p.cameraQuality).toBe("balanced");
+    expect(p.idleStopMin).toBe(15);
+    expect(parsePrefs(JSON.stringify({ idleStopMin: 0 })).idleStopMin).toBe(0);
   });
 
   it("survives garbage", () => {

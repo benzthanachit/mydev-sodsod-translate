@@ -74,6 +74,30 @@ body[data-view="box"] .aim .tip {
   gap: 8px;
 }
 
+/* "Hide picture": the video keeps running (it is still read) but nothing is drawn, and the screen goes black. */
+body[data-view="none"] .video-wrap {
+  height: 0;
+  aspect-ratio: auto;
+  width: 100%;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 0;
+}
+
+body[data-view="none"] .aim .sizes,
+body[data-view="none"] .aim .tip {
+  display: none;
+}
+
+body[data-view="none"][data-layout="full"] {
+  background: #000;
+}
+
+body[data-view="none"][data-layout="full"] .subtitle {
+  background: #000;
+  border-color: #222;
+}
+
 .stage-bar {
   display: flex;
   justify-content: space-between;

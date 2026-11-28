@@ -1,4 +1,7 @@
-export type View = "camera" | "box";
+import type { CameraQuality } from "./camera-quality";
+
+/** camera: whole frame. box: only the box. none: no picture at all (coolest; the camera still reads). */
+export type View = "camera" | "box" | "none";
 export type Contrast = "normal" | "high";
 
 /** How the picture and subtitle look. Kept apart from the translation settings. */
@@ -11,12 +14,17 @@ export interface UiPrefs {
   showEnglish: boolean;
   /** A short buzz when a translation finishes, so you can keep your eyes on the game. */
   haptics: boolean;
+  cameraQuality: CameraQuality;
+  /** Stop the camera after this many minutes without any text (0 = never). */
+  idleStopMin: number;
 }
+
+export const IDLE_STOP_CHOICES = [0, 5, 10, 15, 30] as const;
 
 export const FONT_SCALE_MIN = 0.8;
 export const FONT_SCALE_MAX = 2.5;
 
-export const DEFAULT_PREFS: UiPrefs = { view: "camera", fontScale: 1, contrast: "normal", showEnglish: true, haptics: true };
+export const DEFAULT_PREFS: UiPrefs = { view: "camera", fontScale: 1, contrast: "normal", showEnglish: true, haptics: true, cameraQuality: "balanced", idleStopMin: 15 };
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -31,11 +39,13 @@ export function parsePrefs(raw: string | null | undefined): UiPrefs {
   if (typeof v !== "object" || v === null) return { ...DEFAULT_PREFS };
   const o = v as Record<string, unknown>;
   return {
-    view: o.view === "camera" || o.view === "box" ? o.view : DEFAULT_PREFS.view,
+    view: o.view === "camera" || o.view === "box" || o.view === "none" ? o.view : DEFAULT_PREFS.view,
     fontScale: typeof o.fontScale === "number" && Number.isFinite(o.fontScale) ? clamp(o.fontScale, FONT_SCALE_MIN, FONT_SCALE_MAX) : DEFAULT_PREFS.fontScale,
     contrast: o.contrast === "normal" || o.contrast === "high" ? o.contrast : DEFAULT_PREFS.contrast,
     showEnglish: typeof o.showEnglish === "boolean" ? o.showEnglish : DEFAULT_PREFS.showEnglish,
     haptics: typeof o.haptics === "boolean" ? o.haptics : DEFAULT_PREFS.haptics,
+    cameraQuality: o.cameraQuality === "sharp" || o.cameraQuality === "balanced" || o.cameraQuality === "saver" ? o.cameraQuality : DEFAULT_PREFS.cameraQuality,
+    idleStopMin: IDLE_STOP_CHOICES.some((c) => c === o.idleStopMin) ? (o.idleStopMin as number) : DEFAULT_PREFS.idleStopMin,
   };
 }
 

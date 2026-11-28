@@ -19,6 +19,7 @@
           <div class="seg" role="group" aria-label="สิ่งที่แสดงในภาพ">
             <button id="viewCamera" class="active" aria-pressed="true">เต็มกล้อง</button>
             <button id="viewBox" aria-pressed="false">เฉพาะกรอบ</button>
+            <button id="viewNone" aria-pressed="false" title="ไม่แสดงภาพ กล้องยังอ่านอยู่ ช่วยลดความร้อนและแบตเตอรี่">ซ่อนภาพ</button>
           </div>
           <button id="btnFull" class="icon" aria-label="เต็มจอ / ออกจากเต็มจอ" title="เต็มจอ">⛶</button>
         </div>
@@ -78,6 +79,21 @@
             <option value="high">ตัดกันสูง (พื้นดำ ตัวขาวหนา)</option>
           </select>
         </label>
+        <label
+          >คุณภาพกล้อง (ใช้นานแล้วเครื่องร้อน ให้ลองลดลง)
+          <select id="selQuality"></select>
+        </label>
+        <label
+          >หยุดกล้องเองเมื่อไม่มีข้อความนาน
+          <select id="selIdle">
+            <option value="0">ไม่หยุด</option>
+            <option value="5">5 นาที</option>
+            <option value="10">10 นาที</option>
+            <option value="15">15 นาที</option>
+            <option value="30">30 นาที</option>
+          </select>
+        </label>
+        <p class="tip">ความร้อนมาจากกล้อง จอ และการชาร์จเป็นหลัก ไม่ใช่การประมวลผลของหน้านี้ (ตัวตรวจจับใช้ภาพเล็ก 96 พิกเซล) ลองโหมด "ซ่อนภาพ" + คุณภาพ "ประหยัด" + ลดความสว่างจอ + ถอดสายชาร์จ</p>
         <label class="chk"><input type="checkbox" id="chkEn" checked /> แสดงภาษาอังกฤษใต้คำแปล</label>
         <label class="chk"><input type="checkbox" id="chkHaptic" checked /> สั่นเบาๆ เมื่อแปลเสร็จ</label>
         <p class="tip">ติดตั้งเป็นแอพให้เปิดเต็มจอ: เมนู ⋮ ของ Chrome → "เพิ่มลงในหน้าจอหลัก" / "ติดตั้งแอป"</p>
