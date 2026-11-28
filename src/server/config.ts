@@ -1,3 +1,4 @@
+import { parseInvites, type InviteSpec } from "./accounts";
 import type { Pricing } from "./budget";
 import type { NameStyle } from "./types";
 
@@ -9,6 +10,10 @@ export interface Config {
   port: number;
   /** Shared secret the web app must send. Unset = open (local dev only). */
   appSecret?: string;
+  /** Other people allowed in, each with their own code and daily cap. */
+  invites: InviteSpec[];
+  /** Where each person's daily spend is kept: lost on restart ("memory") or durable ("firestore"). */
+  spendStore: "memory" | "firestore";
   geminiModel: string;
   /** Answers instead when the main model errors or stalls before it starts answering. */
   fallbackModel?: string;
@@ -74,6 +79,15 @@ export function loadConfig(env: Env): Config {
         location: env.GOOGLE_CLOUD_LOCATION || "global",
       };
 
+  const spendStore = env.SPEND_STORE ?? "memory";
+  if (spendStore !== "memory" && spendStore !== "firestore") {
+    throw new Error(`SPEND_STORE must be "memory" or "firestore", got "${spendStore}"`);
+  }
+  const invites = parseInvites(env.INVITES);
+  if (env.APP_SECRET && invites.some((i) => i.code === env.APP_SECRET)) {
+    throw new Error("An INVITES code must differ from APP_SECRET.");
+  }
+
   const geminiModel = env.GEMINI_MODEL || DEFAULT_MODEL;
   const requestedFallback = env.GEMINI_FALLBACK_MODEL || DEFAULT_FALLBACK_MODEL;
   const fallbackOff = ["off", "none", "0", "false"].includes(requestedFallback.toLowerCase());
@@ -82,6 +96,8 @@ export function loadConfig(env: Env): Config {
   return {
     port: num(env, "PORT", 8080, { min: 1, integer: true }),
     appSecret: env.APP_SECRET || undefined,
+    invites,
+    spendStore,
     geminiModel,
     fallbackModel,
     firstChunkTimeoutMs: num(env, "FIRST_CHUNK_TIMEOUT_MS", 5000, { min: 500, integer: true }),

@@ -27,6 +27,7 @@ function setup(
     minIntervalMs?: number;
     fail?: boolean;
     profile?: GameProfile;
+    profiles?: Record<string, GameProfile>;
     warm?: (req: LlmRequest) => Promise<{ cached: boolean; writeTokens?: number }>;
   } = {},
 ) {
@@ -51,7 +52,14 @@ function setup(
     now: () => t,
   });
   const sessions = new SessionStore({ maxTurns: 5, idleTtlMs: 60_000, now: () => t });
-  const translator = new Translator({ llm, profile: opts.profile ?? profile, budget, sessions, defaultNameStyle: "thai" });
+  const translator = new Translator({
+    llm,
+    profile: opts.profile ?? profile,
+    ...(opts.profiles ? { profiles: opts.profiles } : {}),
+    budget,
+    sessions,
+    defaultNameStyle: "thai",
+  });
   return { translator, calls, budget, sessions, advance: (ms: number) => (t += ms) };
 }
 
@@ -62,6 +70,45 @@ async function collect(it: AsyncGenerator<TranslateUpdate>): Promise<TranslateUp
 }
 
 const FULL = ["SPEAKER: Impa\nEN: Hi.\n", "TH: สวัส", "ดี", { usage: { inputTokens: 1000, outputTokens: 50 } }];
+
+describe("Translator game selection", () => {
+  const other: GameProfile = { ...profile, title: "Other Game", glossary: [{ term: "Gil", thai: "กิล" }], characters: [] };
+  const profiles = { other };
+
+  it("uses the selected game's notes in the prompt", async () => {
+    const { translator, calls } = setup(FULL, { profiles });
+    await collect(translator.translate({ sessionId: "s", text: "Hi", game: "other" }));
+    expect(calls[0]!.systemInstruction).toContain("Other Game");
+    expect(calls[0]!.systemInstruction).toContain("Gil");
+    expect(calls[0]!.systemInstruction).not.toContain("Korok");
+  });
+
+  it("uses the default game when none is named", async () => {
+    const { translator, calls } = setup(FULL, { profiles });
+    await collect(translator.translate({ sessionId: "s", text: "Hi" }));
+    expect(calls[0]!.systemInstruction).toContain("Test Game");
+  });
+
+  it("rejects a game it does not know, before calling the model or spending anything", async () => {
+    const { translator, calls, budget } = setup(FULL, { profiles });
+    await expect(collect(translator.translate({ sessionId: "s", text: "Hi", game: "nope" }))).rejects.toMatchObject({
+      code: "bad_request",
+    });
+    expect(calls).toHaveLength(0);
+    expect(budget.snapshot().calls).toBe(0);
+  });
+
+  it("warms up the cache for the selected game", async () => {
+    const seen: LlmRequest[] = [];
+    const big: GameProfile = { ...withReference, title: "Big Game" };
+    const { translator } = setup(FULL, {
+      profiles: { big },
+      warm: async (req) => (seen.push(req), { cached: true }),
+    });
+    await translator.warmup("big");
+    expect(seen[0]!.systemInstruction).toContain("Big Game");
+  });
+});
 
 describe("Translator.warmup", () => {
   it("asks the model client to build the cache for the dialogue prompt, and bills the write once", async () => {

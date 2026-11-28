@@ -1,4 +1,4 @@
-import { ApiError, streamTranslate, type ClientUpdate } from "./api";
+import { ApiError, authHeaders, fetchMe, streamTranslate, type ClientUpdate, type Me } from "./api";
 import { StabilityDetector, toGray } from "./framediff";
 import { cropRect, fitWidth, isUsableRoi, normalizeRect, parseRoi, type Point, type Roi } from "./roi";
 import { PRESET_ROIS, dragRoi, hitTest, type Handle } from "./roi-edit";
@@ -50,6 +50,11 @@ const btnModeDialogue = $<HTMLButtonElement>("modeDialogue");
 const btnModeScreen = $<HTMLButtonElement>("modeScreen");
 const chkAuto = $<HTMLInputElement>("chkAuto");
 const inSecret = $<HTMLInputElement>("inSecret");
+const inGeminiKey = $<HTMLInputElement>("inGeminiKey");
+const byoRow = $("byoRow");
+const whoami = $("whoami");
+const selGame = $<HTMLSelectElement>("selGame");
+const evalLink = $("evalLink");
 const inText = $<HTMLTextAreaElement>("inText");
 const selName = $<HTMLSelectElement>("selName");
 const selDetail = $<HTMLSelectElement>("selDetail");
@@ -108,6 +113,9 @@ const rois: Record<Mode, Roi> = { dialogue: loadRoi("dialogue"), screen: loadRoi
 let roi: Roi = rois[mode];
 
 let secret = store.get("sodsod.secret") ?? "";
+let geminiKey = store.get("sodsod.gkey") ?? "";
+let game = store.get("sodsod.game") ?? "";
+let me: Me | undefined;
 let stableMs = Number(store.get("sodsod.stableMs")) || 400;
 let sensitivity = Number(store.get("sodsod.sens")) || 0.4; // percent of pixels
 let nameStyle: "thai" | "english" = store.get("sodsod.name") === "english" ? "english" : "thai";
@@ -201,7 +209,10 @@ function addLog(u: ClientUpdate, m: Mode) {
 /** Ask the server to build its prompt cache now, so the first translation is not the slow one. */
 async function warmUp() {
   try {
-    await fetch("/api/warmup", { method: "POST", headers: secret ? { "x-app-secret": secret } : {} });
+    await fetch(`/api/warmup${game ? `?game=${encodeURIComponent(game)}` : ""}`, {
+      method: "POST",
+      headers: authHeaders({ secret, geminiKey }),
+    });
   } catch {
     /* offline or not signed in yet: the first translation will build the cache itself */
   }
@@ -209,7 +220,7 @@ async function warmUp() {
 
 async function refreshUsage() {
   try {
-    const res = await fetch("/api/usage", { headers: secret ? { "x-app-secret": secret } : {} });
+    const res = await fetch("/api/usage", { headers: authHeaders({ secret, geminiKey }) });
     if (!res.ok) return;
     const u = (await res.json()) as { spentUsd: number; dailyBudgetUsd: number; calls: number; model: string };
     costEl.textContent =
@@ -543,6 +554,7 @@ async function translate(source: { image?: { mimeType: string; data: string }; t
     reset,
     nameStyle,
     mode: reqMode,
+    ...(game ? { game } : {}),
     ...(reqMode === "dialogue" ? { imageDetail } : {}),
   };
   const started = performance.now();
@@ -554,6 +566,7 @@ async function translate(source: { image?: { mimeType: string; data: string }; t
       try {
         const last = await streamTranslate({
           secret,
+          geminiKey,
           body,
           signal: ctl.signal,
           onUpdate: (u) => {
@@ -592,6 +605,9 @@ async function translate(source: { image?: { mimeType: string; data: string }; t
     if (e instanceof ApiError && e.code === "unauthorized") {
       setStage("error", "รหัสผ่านไม่ถูกต้อง: ใส่ใน ตั้งค่า / ทดสอบ", 6000);
       inSecret.closest("details")?.setAttribute("open", "");
+    } else if (e instanceof ApiError && e.code === "byo_key_required") {
+      setStage("error", "รหัสนี้ต้องใส่ Gemini API key ของคุณใน ตั้งค่า", 8000);
+      inGeminiKey.closest("details")?.setAttribute("open", "");
     } else if (e instanceof ApiError && e.code === "budget_exceeded") {
       setStage("error", "ถึงเพดานงบประจำวันแล้ว", 6000);
     } else {
@@ -714,7 +730,7 @@ btnReset.addEventListener("click", async () => {
   try {
     await fetch("/api/reset", {
       method: "POST",
-      headers: { "content-type": "application/json", ...(secret ? { "x-app-secret": secret } : {}) },
+      headers: { "content-type": "application/json", ...authHeaders({ secret, geminiKey }) },
       body: JSON.stringify({ sessionId }),
     });
   } catch {
@@ -727,11 +743,48 @@ btnText.addEventListener("click", () => {
   if (text) void translate({ text });
 });
 
+/** Ask the server who this code belongs to, and fill in the game list and the key box to match. */
+async function loadMe() {
+  me = await fetchMe({ secret, geminiKey });
+  selGame.replaceChildren();
+  if (!me) {
+    whoami.textContent = secret ? "รหัสไม่ถูกต้อง หรือยังเชื่อมต่อเซิร์ฟเวอร์ไม่ได้" : "ใส่รหัสเข้าใช้งานที่เจ้าของให้";
+    byoRow.hidden = true;
+    evalLink.hidden = true;
+    return;
+  }
+  whoami.textContent = me.owner ? "เข้าสู่ระบบเป็นเจ้าของ" : `สวัสดี ${me.name}`;
+  byoRow.hidden = !me.byoRequired;
+  evalLink.hidden = !me.owner;
+  for (const g of me.games) selGame.append(new Option(g.name, g.id));
+  const known = me.games.some((g) => g.id === game);
+  game = known ? game : (me.defaultGame ?? me.games[0]?.id ?? "");
+  selGame.value = game;
+}
+
 inSecret.value = secret;
 inSecret.addEventListener("change", () => {
   secret = inSecret.value.trim();
   store.set("sodsod.secret", secret);
+  void loadMe().then(() => {
+    void refreshUsage();
+    void warmUp();
+  });
+});
+
+inGeminiKey.value = geminiKey;
+inGeminiKey.addEventListener("change", () => {
+  geminiKey = inGeminiKey.value.trim();
+  store.set("sodsod.gkey", geminiKey);
   void refreshUsage();
+});
+
+selGame.addEventListener("change", () => {
+  game = selGame.value;
+  store.set("sodsod.game", game);
+  forceReset = true; // a different game is a different conversation
+  detector.reset();
+  setStage("idle", `เปลี่ยนเกมเป็น ${selGame.selectedOptions[0]?.textContent ?? game}`, 3000);
   void warmUp();
 });
 
@@ -771,5 +824,7 @@ setMode(mode, true);
 setStage("off");
 if ("serviceWorker" in navigator) void navigator.serviceWorker.register("./sw.js").catch(() => {});
 sizeOverlay();
-void refreshUsage();
-if (secret) void warmUp();
+void loadMe().then(() => {
+  void refreshUsage();
+  if (secret) void warmUp();
+});

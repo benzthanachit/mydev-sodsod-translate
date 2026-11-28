@@ -32,6 +32,8 @@ export interface TranslateRequest {
   mode?: TranslateMode;
   /** How closely to read the image in dialogue mode (lower = fewer tokens). Screen mode always uses high. */
   imageDetail?: MediaResolutionName;
+  /** Which game's notes to use (a key of `profiles`). Defaults to the translator's main profile. */
+  game?: string;
 }
 
 const normalizeBox = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
@@ -45,7 +47,10 @@ export interface TranslateUpdate extends ParsedOutput {
 
 export interface TranslatorDeps {
   llm: LlmClient;
+  /** The game used when a request names none. */
   profile: GameProfile;
+  /** Other games a request may select by id. */
+  profiles?: Record<string, GameProfile>;
   budget: BudgetGuard;
   sessions: SessionStore;
   defaultNameStyle: NameStyle;
@@ -64,8 +69,10 @@ export class Translator {
    * camera starts), so the first real translation does not pay the ~2-3s it takes to create.
    * Never throws: a failed warm-up just means the first request builds the cache itself.
    */
-  async warmup(): Promise<{ cached: boolean }> {
-    const { llm, profile, budget } = this.deps;
+  async warmup(game?: string): Promise<{ cached: boolean }> {
+    const { llm, budget } = this.deps;
+    const profile = this.profileFor(game);
+    if (!profile) return { cached: false };
     const prompts = buildSystemPrompts(profile, { nameStyle: this.deps.defaultNameStyle, mode: "dialogue" });
     if (!prompts.cacheable || !llm.warm) return { cached: false };
     if (!budget.checkBudgetOnly().ok) return { cached: false };
@@ -89,11 +96,13 @@ export class Translator {
    * budget) throw before anything is yielded or sent to the model.
    */
   async *translate(req: TranslateRequest, signal?: AbortSignal): AsyncGenerator<TranslateUpdate> {
-    const { llm, profile, budget, sessions } = this.deps;
+    const { llm, budget, sessions } = this.deps;
 
     if (req.text === undefined && !req.image) {
       throw new TranslateError("bad_request", "Provide `text` or `image`.");
     }
+    const profile = this.profileFor(req.game);
+    if (!profile) throw new TranslateError("bad_request", `Unknown game "${req.game}".`);
     if (req.reset) sessions.reset(req.sessionId);
 
     const verdict = budget.check(req.sessionId);
@@ -158,6 +167,11 @@ export class Translator {
       });
     }
     yield { ...final, done: true, ...(duplicate ? { duplicate: true } : {}), usage: { ...usage, costUsd } };
+  }
+
+  private profileFor(game: string | undefined): GameProfile | undefined {
+    if (game === undefined) return this.deps.profile;
+    return Object.prototype.hasOwnProperty.call(this.deps.profiles ?? {}, game) ? this.deps.profiles![game] : undefined;
   }
 
   /** Used only when the API reports no usage, so the spend cap never silently fails open. */

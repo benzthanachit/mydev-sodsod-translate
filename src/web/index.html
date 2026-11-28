@@ -85,7 +85,16 @@
 
       <details class="panel">
         <summary>ตั้งค่า / ทดสอบ</summary>
-        <label>รหัสผ่านแอพ <input type="password" id="inSecret" autocomplete="off" placeholder="APP_SECRET" /></label>
+        <label>รหัสเข้าใช้งาน <input type="password" id="inSecret" autocomplete="off" placeholder="รหัสที่เจ้าของให้" /></label>
+        <p class="tip" id="whoami"></p>
+        <label id="byoRow" hidden
+          >Gemini API key ของคุณ (รหัสนี้ใช้ได้เมื่อมีคีย์ของตัวเอง ค่าใช้จ่ายคิดกับบัญชี Google ของคุณ)
+          <input type="password" id="inGeminiKey" autocomplete="off" placeholder="AIza..." />
+        </label>
+        <label
+          >เกมที่เล่น
+          <select id="selGame"></select>
+        </label>
         <label
           >ชื่อเฉพาะ
           <select id="selName">
@@ -108,7 +117,7 @@
         </label>
         <button id="btnText">แปลข้อความนี้</button>
         <hr />
-        <a href="./eval.html">ชุดทดสอบโมเดลในเครื่อง (เทียบกับ Gemini) →</a>
+        <a href="./eval.html" id="evalLink">ชุดทดสอบโมเดลในเครื่อง (เทียบกับ Gemini) →</a>
       </details>
 
       <details class="panel">

@@ -23,9 +23,40 @@ export class ApiError extends Error {
   }
 }
 
+/** Headers that say who is calling: the access code, and the person's own Gemini key if they use one. */
+export function authHeaders(opts: { secret?: string; geminiKey?: string }): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const secret = opts.secret?.trim();
+  const key = opts.geminiKey?.trim();
+  if (secret) headers["x-app-secret"] = secret;
+  if (key) headers["x-gemini-key"] = key;
+  return headers;
+}
+
+export interface Me {
+  name: string;
+  owner: boolean;
+  /** This code only works together with the person's own Gemini API key. */
+  byoRequired: boolean;
+  games: Array<{ id: string; name: string }>;
+  defaultGame?: string;
+}
+
+/** Who am I, and which games can I pick? Undefined when the code is wrong or the server cannot be reached. */
+export async function fetchMe(opts: { secret?: string; geminiKey?: string; fetchImpl?: typeof fetch }): Promise<Me | undefined> {
+  try {
+    const res = await (opts.fetchImpl ?? fetch)("/api/me", { headers: authHeaders(opts) });
+    return res.ok ? ((await res.json()) as Me) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface StreamOptions {
   baseUrl?: string;
   secret?: string;
+  /** The person's own Gemini API key, for invite codes that bring their own. */
+  geminiKey?: string;
   body: unknown;
   onUpdate: (update: ClientUpdate) => void;
   fetchImpl?: typeof fetch;
@@ -54,8 +85,7 @@ async function toApiError(res: Response): Promise<ApiError> {
 /** POST /api/translate and stream the updates. Resolves with the last update received. */
 export async function streamTranslate(opts: StreamOptions): Promise<ClientUpdate | undefined> {
   const doFetch = opts.fetchImpl ?? fetch;
-  const headers: Record<string, string> = { "content-type": "application/json" };
-  if (opts.secret) headers["x-app-secret"] = opts.secret;
+  const headers: Record<string, string> = { "content-type": "application/json", ...authHeaders(opts) };
 
   const res = await doFetch(`${opts.baseUrl ?? ""}/api/translate`, {
     method: "POST",

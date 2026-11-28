@@ -110,6 +110,28 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ FIRST_CHUNK_TIMEOUT_MS: "10" })).toThrow(/FIRST_CHUNK_TIMEOUT_MS/);
   });
 
+  it("has no invited people unless INVITES says so", () => {
+    expect(loadConfig({}).invites).toEqual([]);
+    const c = loadConfig({ INVITES: JSON.stringify([{ name: "Mon", code: "abcdefghijkl1234", dailyBudgetUsd: 0.3 }]) });
+    expect(c.invites).toEqual([{ id: "mon", name: "Mon", code: "abcdefghijkl1234", dailyBudgetUsd: 0.3, byo: false }]);
+  });
+
+  it("refuses to start with a broken INVITES, rather than guess who may get in", () => {
+    expect(() => loadConfig({ INVITES: "[{" })).toThrow(/INVITES/);
+    expect(() => loadConfig({ INVITES: JSON.stringify([{ name: "x", code: "short" }]) })).toThrow(/code/);
+  });
+
+  it("does not let an invite reuse the owner's secret", () => {
+    const invites = JSON.stringify([{ name: "x", code: "abcdefghijkl1234" }]);
+    expect(() => loadConfig({ APP_SECRET: "abcdefghijkl1234", INVITES: invites })).toThrow(/APP_SECRET/);
+  });
+
+  it("keeps spending in memory unless told to use Firestore", () => {
+    expect(loadConfig({}).spendStore).toBe("memory");
+    expect(loadConfig({ SPEND_STORE: "firestore" }).spendStore).toBe("firestore");
+    expect(() => loadConfig({ SPEND_STORE: "redis" })).toThrow(/SPEND_STORE/);
+  });
+
   it("treats an empty APP_SECRET as unset", () => {
     expect(loadConfig({ APP_SECRET: "" }).appSecret).toBeUndefined();
   });

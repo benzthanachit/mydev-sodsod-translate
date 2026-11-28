@@ -3,6 +3,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import type { Account } from "./accounts";
 import type { BudgetGuard } from "./budget";
 import { EvalError, type EvalVariant, type PackItem, type ScoreInput, type ScoreResult } from "./eval/service";
 import type { SessionStore } from "./history";
@@ -10,13 +11,19 @@ import { TranslateError, type TranslateRequest, type TranslateUpdate } from "./t
 import type { NameStyle, TranslateMode } from "./types";
 
 export interface AppDeps {
+  /** Used for the single owner when `accounts` is not provided. */
   translator: {
     translate(req: TranslateRequest, signal?: AbortSignal): AsyncIterable<TranslateUpdate>;
-    warmup?(): Promise<{ cached: boolean }>;
+    warmup?(game?: string): Promise<{ cached: boolean }>;
   };
   budget: BudgetGuard;
   sessions: SessionStore;
   config: { appSecret?: string; maxImageBytes: number; geminiModel: string };
+  /** Several people, each with a code and a spending cap. Without it, `config.appSecret` is the only login. */
+  accounts?: { resolve(secret: string, geminiKey?: string): Promise<Account | undefined> };
+  /** Games a request may choose from. */
+  games?: Array<{ id: string; name: string }>;
+  defaultGame?: string;
   /** The on-device model test kit. Its routes only exist when this is provided. */
   evaluator?: {
     pack(variant: EvalVariant): PackItem[];
@@ -28,6 +35,8 @@ const SESSION_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const MAX_TEXT_CHARS = 2000;
+const GAME_ID = /^[a-z0-9-]{1,32}$/;
+const MAX_KEY_CHARS = 256;
 
 const STATUS: Record<TranslateError["code"], ContentfulStatusCode> = {
   bad_request: 400,
@@ -100,6 +109,12 @@ function parseTranslateRequest(body: unknown, maxImageBytes: number): TranslateR
     }
     req.imageDetail = b.imageDetail;
   }
+  if (b.game !== undefined) {
+    if (typeof b.game !== "string" || !GAME_ID.test(b.game)) {
+      throw new HttpError(400, "bad_request", "game must be 1-32 lowercase letters, digits or -.");
+    }
+    req.game = b.game;
+  }
   if (b.mode !== undefined) {
     if (b.mode !== "dialogue" && b.mode !== "screen") {
       throw new HttpError(400, "bad_request", 'mode must be "dialogue" or "screen".');
@@ -163,26 +178,57 @@ async function readJson(c: Context): Promise<unknown> {
   }
 }
 
-export function createApp(deps: AppDeps): Hono {
+type Env = { Variables: { account: Account } };
+
+export function createApp(deps: AppDeps): Hono<Env> {
   const { translator, budget, sessions, config } = deps;
-  const app = new Hono();
+  const app = new Hono<Env>();
+  const games = deps.games ?? [];
+  const defaultGame = deps.defaultGame ?? games[0]?.id;
+  const ownerAccount: Account = { id: "owner", name: "owner", owner: true, byoRequired: false, budget, translator };
 
   app.get("/api/health", (c) => c.json({ ok: true, model: config.geminiModel }));
 
   app.use("/api/*", async (c, next) => {
-    if (config.appSecret) {
-      const given = c.req.header("x-app-secret") ?? "";
-      if (!safeEqual(given, config.appSecret)) return c.json({ error: "unauthorized" }, 401);
+    const given = c.req.header("x-app-secret") ?? "";
+    if (deps.accounts) {
+      const key = c.req.header("x-gemini-key")?.slice(0, MAX_KEY_CHARS) || undefined;
+      const account = await deps.accounts.resolve(given, key);
+      if (!account) return c.json({ error: "unauthorized" }, 401);
+      c.set("account", account);
+    } else {
+      if (config.appSecret && !safeEqual(given, config.appSecret)) return c.json({ error: "unauthorized" }, 401);
+      c.set("account", ownerAccount);
     }
     await next();
   });
 
-  app.get("/api/usage", (c) => c.json({ ...budget.snapshot(), model: config.geminiModel }));
+  /** Sessions of different people never share a conversation, even if they pick the same id. */
+  const scoped = (account: Account, sessionId: string) => (deps.accounts ? `${account.id}.${sessionId}` : sessionId);
 
-  app.post("/api/warmup", async (c) => c.json(translator.warmup ? await translator.warmup() : { cached: false }));
+  app.get("/api/usage", (c) => c.json({ ...c.get("account").budget.snapshot(), model: config.geminiModel }));
+
+  app.get("/api/me", (c) => {
+    const a = c.get("account");
+    return c.json({ name: a.name, owner: a.owner, byoRequired: a.byoRequired, games, defaultGame });
+  });
+
+  app.get("/api/games", (c) => c.json({ games, defaultGame }));
+
+  app.post("/api/warmup", async (c) => {
+    const a = c.get("account");
+    const game = c.req.query("game");
+    if (game !== undefined && !GAME_ID.test(game)) return c.json({ cached: false });
+    return c.json(a.translator.warmup ? await a.translator.warmup(game) : { cached: false });
+  });
 
   const { evaluator } = deps;
   if (evaluator) {
+    app.use("/api/eval/*", async (c, next) => {
+      if (!c.get("account").owner) return c.json({ error: "forbidden", message: "Owner only." }, 403);
+      await next();
+    });
+
     app.get("/api/eval/pack", (c) => {
       try {
         const variant = parseVariant(c.req.query("variant"));
@@ -209,7 +255,7 @@ export function createApp(deps: AppDeps): Hono {
       if (typeof id !== "string" || !SESSION_ID.test(id)) {
         throw new HttpError(400, "bad_request", "Invalid sessionId.");
       }
-      sessions.reset(id);
+      sessions.reset(scoped(c.get("account"), id));
       return c.json({ ok: true });
     } catch (err) {
       return errorResponse(c, err);
@@ -224,14 +270,19 @@ export function createApp(deps: AppDeps): Hono {
       onError: (c) => c.json({ error: "payload_too_large", message: "Request body too large." }, 413),
     }),
     async (c) => {
+      const account = c.get("account");
       let iterator: AsyncIterator<TranslateUpdate>;
       let first: IteratorResult<TranslateUpdate>;
       const abort = new AbortController();
       c.req.raw.signal.addEventListener("abort", () => abort.abort());
 
       try {
+        if (account.byoRequired && !c.req.header("x-gemini-key")) {
+          throw new HttpError(400, "byo_key_required", "This code needs your own Gemini API key (x-gemini-key).");
+        }
         const req = parseTranslateRequest(await readJson(c), config.maxImageBytes);
-        iterator = translator.translate(req, abort.signal)[Symbol.asyncIterator]();
+        req.sessionId = scoped(account, req.sessionId);
+        iterator = account.translator.translate(req, abort.signal)[Symbol.asyncIterator]();
         // Pull the first update before opening the stream so pre-flight
         // failures (rate limit, budget, bad input) become proper HTTP errors.
         first = await iterator.next();
