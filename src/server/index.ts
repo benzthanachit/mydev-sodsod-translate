@@ -12,6 +12,7 @@ import { FirestoreSpendStore } from "./firestore-spend";
 import { DEFAULT_GAME, GAMES, findGame } from "./game";
 import { GeminiLlm } from "./gemini";
 import { SessionStore } from "./history";
+import { cacheControlFor } from "./static-cache";
 import type { LlmClient } from "./llm";
 import { LlmPool } from "./llm-pool";
 import { Translator } from "./translator";
@@ -120,7 +121,15 @@ app.route(
     defaultGame: DEFAULT_GAME,
   }),
 );
-app.use("/*", serveStatic({ root: "./dist/web" }));
+app.use(
+  "/*",
+  serveStatic({
+    root: "./dist/web",
+    onFound: (_path, c) => {
+      c.header("Cache-Control", cacheControlFor(c.req.path));
+    },
+  }),
+);
 
 const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
   console.log(
