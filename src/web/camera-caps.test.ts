@@ -26,6 +26,20 @@ describe("cameraCapabilities", () => {
   });
 });
 
+describe("focus capabilities", () => {
+  it("reports the focus modes and manual focus range the camera offers", () => {
+    const c = cameraCapabilities(track({ focusMode: ["manual", "continuous"], focusDistance: { min: 0.1, max: 2, step: 0.05 } }));
+    expect(c.focusModes).toEqual(["manual", "continuous"]);
+    expect(c.focusDistance).toEqual({ min: 0.1, max: 2, step: 0.05 });
+  });
+
+  it("leaves them out when the camera cannot be told how to focus", () => {
+    const c = cameraCapabilities(track({}));
+    expect(c.focusModes).toBeUndefined();
+    expect(c.focusDistance).toBeUndefined();
+  });
+});
+
 describe("clampZoom", () => {
   it("keeps the requested zoom within the camera's range", () => {
     const z = { min: 1, max: 5, step: 0.1 };

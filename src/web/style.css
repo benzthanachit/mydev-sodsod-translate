@@ -609,3 +609,36 @@ button.rate.active {
 body[data-layout="full"] .version {
   display: none;
 }
+
+.sharp {
+  display: grid;
+  gap: 6px;
+}
+
+.sharp meter {
+  width: 100%;
+  height: 14px;
+}
+
+.sharp[hidden],
+body[data-view="none"] .sharp,
+body[data-layout="full"] .sharp {
+  display: none;
+}
+
+.sent img {
+  width: 100%;
+  max-width: 480px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+
+.camtools select {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  max-width: 100%;
+}

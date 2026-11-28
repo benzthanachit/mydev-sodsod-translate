@@ -62,8 +62,21 @@
         </div>
         <p class="tip">ลากมุม/ขอบเพื่อปรับขนาด · ลากข้างในเพื่อย้าย · ลากนอกกรอบเพื่อวาดใหม่</p>
         <div class="camtools" id="camTools" hidden>
+          <label id="lensRow" hidden>เลนส์ <select id="selLens"></select></label>
           <label id="zoomRow" hidden>ซูมกล้อง <output id="outZoom">1.0</output>× <input type="range" id="rngZoom" /></label>
+          <label id="focusRow" hidden>โฟกัส <select id="selFocus"></select></label>
+          <label id="focusDistRow" hidden>ระยะโฟกัส <output id="outFocus"></output> <input type="range" id="rngFocus" /></label>
           <button id="btnTorch" hidden aria-pressed="false">ไฟฉาย</button>
+        </div>
+        <p class="tip" id="lensHint" hidden></p>
+        <div class="sharp" id="sharpRow" hidden>
+          <span>ความคมชัดของกรอบ <output id="outSharp">–</output></span>
+          <meter id="meterSharp" min="0" max="100" low="55" high="85" optimum="100" value="0"></meter>
+          <span class="tip">ขยับระยะ/ซูม/เลนส์ให้แถบเต็ม (เทียบกับที่คมที่สุดที่เคยเห็นในฉากนี้)</span>
+          <details class="sent">
+            <summary>ภาพที่ส่งไปแปลล่าสุด</summary>
+            <img id="sentPreview" alt="ภาพที่ส่งไปแปลล่าสุด" />
+          </details>
         </div>
       </section>
 

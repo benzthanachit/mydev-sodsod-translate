@@ -7,21 +7,32 @@ export interface ZoomRange {
 export interface CameraCaps {
   zoom?: ZoomRange;
   torch: boolean;
+  /** e.g. "continuous", "manual", "single-shot": only when the camera reports them. */
+  focusModes?: string[];
+  /** Manual focus distance range (in metres, as the browser defines it). */
+  focusDistance?: ZoomRange;
 }
 
 interface Capabilities {
   zoom?: { min?: number; max?: number; step?: number };
   torch?: boolean;
+  focusMode?: string[];
+  focusDistance?: { min?: number; max?: number; step?: number };
 }
 
 /** What this camera can do, if the browser tells us (Chrome on Android does; zoom/torch are not in the standard typings). */
 export function cameraCapabilities(track: MediaStreamTrack | undefined): CameraCaps {
   const caps = (track?.getCapabilities?.() ?? {}) as Capabilities;
   const out: CameraCaps = { torch: caps.torch === true };
-  const z = caps.zoom;
-  if (z && typeof z.min === "number" && typeof z.max === "number" && z.max > z.min) {
-    out.zoom = { min: z.min, max: z.max, step: z.step && z.step > 0 ? z.step : (z.max - z.min) / 100 };
-  }
+  const range = (r: { min?: number; max?: number; step?: number } | undefined): ZoomRange | undefined =>
+    r && typeof r.min === "number" && typeof r.max === "number" && r.max > r.min
+      ? { min: r.min, max: r.max, step: r.step && r.step > 0 ? r.step : (r.max - r.min) / 100 }
+      : undefined;
+  const zoom = range(caps.zoom);
+  if (zoom) out.zoom = zoom;
+  if (Array.isArray(caps.focusMode) && caps.focusMode.length > 0) out.focusModes = caps.focusMode;
+  const fd = range(caps.focusDistance);
+  if (fd) out.focusDistance = fd;
   return out;
 }
 

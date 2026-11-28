@@ -10,6 +10,8 @@ import { STAGES, detectorStage, type Stage } from "./stage";
 import { AutoTuner } from "./autotune";
 import { boxViewLayout } from "./view";
 import { formatVersion, isStale } from "./version";
+import { backLenses, lensConstraints, type Lens } from "./lens";
+import { SharpnessTracker, sharpness } from "./sharpness";
 import { QUALITY_LABEL, cameraConstraints, type CameraQuality } from "./camera-quality";
 import { IDLE_STOP_CHOICES } from "./prefs";
 import { shouldAutoStop } from "./idle";
@@ -41,6 +43,18 @@ const zoomRow = $("zoomRow");
 const rngZoom = $<HTMLInputElement>("rngZoom");
 const outZoom = $("outZoom");
 const btnTorch = $<HTMLButtonElement>("btnTorch");
+const lensRow = $("lensRow");
+const selLens = $<HTMLSelectElement>("selLens");
+const lensHint = $("lensHint");
+const focusRow = $("focusRow");
+const selFocus = $<HTMLSelectElement>("selFocus");
+const focusDistRow = $("focusDistRow");
+const rngFocus = $<HTMLInputElement>("rngFocus");
+const outFocus = $("outFocus");
+const sharpRow = $("sharpRow");
+const outSharp = $("outSharp");
+const meterSharp = $<HTMLMeterElement>("meterSharp");
+const sentPreview = $<HTMLImageElement>("sentPreview");
 const rngFont = $<HTMLInputElement>("rngFont");
 const outFont = $("outFont");
 const selContrast = $<HTMLSelectElement>("selContrast");
@@ -150,6 +164,11 @@ const logEntries: LogEntry[] = [];
 let prevRoi: Roi | undefined;
 let cameraCaps: CameraCaps = { torch: false };
 let torchOn = false;
+/** Which rear camera (lens) to use; empty = the browser's default rear camera. */
+let lensId = store.get("sodsod.lens") ?? "";
+const sharpTracker = new SharpnessTracker();
+const sharpProbe = document.createElement("canvas");
+const sharpCtx = sharpProbe.getContext("2d", { willReadFrequently: true })!;
 /** After a result (or an error) the status light holds for a moment instead of flickering back to "idle". */
 let holdStageUntil = 0;
 /** Per page load: how many dialogue calls were made, and how many repeated the previous box. */
@@ -507,13 +526,25 @@ document.querySelectorAll<HTMLButtonElement>("[data-preset]").forEach((btn) => {
 
 // ---- camera + analysis loop ------------------------------------------------
 async function startCamera() {
-  stream = await navigator.mediaDevices.getUserMedia(cameraConstraints(prefs.cameraQuality));
+  try {
+    stream = await navigator.mediaDevices.getUserMedia(
+      lensId ? lensConstraints(lensId, prefs.cameraQuality) : cameraConstraints(prefs.cameraQuality),
+    );
+  } catch (e) {
+    // The remembered lens is gone (or refused): go back to the default rear camera rather than fail.
+    if (!lensId) throw e;
+    lensId = "";
+    store.set("sodsod.lens", "");
+    stream = await navigator.mediaDevices.getUserMedia(cameraConstraints(prefs.cameraQuality));
+  }
   video.srcObject = stream;
   await video.play();
   hint.hidden = true;
   updateGeometry();
   sizeOverlay();
   setupCameraTools();
+  void listLenses();
+  sharpTracker.push(0);
   await holdScreenOn();
   lastActiveAt = performance.now();
   btnCamera.textContent = "ปิดกล้อง";
@@ -561,6 +592,7 @@ function stopCamera() {
   btnCamera.textContent = "เปิดกล้อง";
   btnNow.disabled = true;
   camTools.hidden = true;
+  sharpRow.hidden = true;
   torchOn = false;
   setStage("off");
 }
@@ -573,7 +605,9 @@ function setupCameraTools() {
   btnTorch.setAttribute("aria-pressed", "false");
   zoomRow.hidden = !cameraCaps.zoom;
   btnTorch.hidden = !cameraCaps.torch;
-  camTools.hidden = !cameraCaps.zoom && !cameraCaps.torch;
+  setupFocusTools(track);
+  camTools.hidden = !cameraCaps.zoom && !cameraCaps.torch && !cameraCaps.focusModes && !cameraCaps.focusDistance;
+  sharpRow.hidden = false;
   if (cameraCaps.zoom) {
     const settings = track?.getSettings?.() as { zoom?: number } | undefined;
     rngZoom.min = String(cameraCaps.zoom.min);
@@ -583,6 +617,74 @@ function setupCameraTools() {
     outZoom.textContent = Number(rngZoom.value).toFixed(1);
   }
 }
+
+const FOCUS_LABEL: Record<string, string> = {
+  continuous: "ต่อเนื่อง (อัตโนมัติ)",
+  "single-shot": "ครั้งเดียว",
+  manual: "ตั้งเอง",
+  none: "ปิดโฟกัส",
+};
+
+function setupFocusTools(track: MediaStreamTrack | undefined) {
+  const settings = (track?.getSettings?.() ?? {}) as { focusMode?: string; focusDistance?: number };
+  focusRow.hidden = !cameraCaps.focusModes;
+  selFocus.replaceChildren();
+  for (const m of cameraCaps.focusModes ?? []) selFocus.append(new Option(FOCUS_LABEL[m] ?? m, m));
+  if (settings.focusMode) selFocus.value = settings.focusMode;
+  if (cameraCaps.focusDistance) {
+    rngFocus.min = String(cameraCaps.focusDistance.min);
+    rngFocus.max = String(cameraCaps.focusDistance.max);
+    rngFocus.step = String(cameraCaps.focusDistance.step);
+    rngFocus.value = String(settings.focusDistance ?? cameraCaps.focusDistance.min);
+  }
+  updateFocusDistVisibility();
+}
+
+function updateFocusDistVisibility() {
+  focusDistRow.hidden = !(cameraCaps.focusDistance && selFocus.value === "manual");
+  outFocus.textContent = `${Number(rngFocus.value).toFixed(2)} ม.`;
+}
+
+selFocus.addEventListener("change", () => {
+  updateFocusDistVisibility();
+  sharpTracker.push(0);
+  void applyCameraConstraint(
+    selFocus.value === "manual" && cameraCaps.focusDistance
+      ? { focusMode: "manual", focusDistance: Number(rngFocus.value) }
+      : { focusMode: selFocus.value },
+  );
+});
+rngFocus.addEventListener("input", () => {
+  outFocus.textContent = `${Number(rngFocus.value).toFixed(2)} ม.`;
+  void applyCameraConstraint({ focusMode: "manual", focusDistance: Number(rngFocus.value) });
+});
+
+/** List the rear cameras the browser exposes; with two or more, offer a lens picker. */
+async function listLenses() {
+  let lenses: Lens[] = [];
+  try {
+    lenses = backLenses(await navigator.mediaDevices.enumerateDevices());
+  } catch {
+    /* some browsers refuse: no picker then */
+  }
+  const current = stream?.getVideoTracks()[0]?.getSettings?.().deviceId;
+  selLens.replaceChildren();
+  for (const l of lenses) selLens.append(new Option(l.name, l.deviceId));
+  if (current && lenses.some((l) => l.deviceId === current)) selLens.value = current;
+  lensRow.hidden = lenses.length < 2;
+  lensHint.hidden = lenses.length >= 2;
+  lensHint.textContent =
+    "เบราว์เซอร์เปิดให้ใช้กล้องหลังเพียงตัวเดียว (ขึ้นกับรุ่นมือถือ) ถ้าภาพไม่คม ลองถอยมือถือให้ไกลขึ้นแล้วใช้ซูมแทนการเข้าใกล้";
+  camTools.hidden = camTools.hidden && lenses.length < 2;
+}
+
+selLens.addEventListener("change", async () => {
+  lensId = selLens.value;
+  store.set("sodsod.lens", lensId);
+  if (!stream) return;
+  stopCamera();
+  await startCamera().catch((e) => setStage("error", `เปลี่ยนเลนส์ไม่ได้: ${e instanceof Error ? e.message : String(e)}`, 6000));
+});
 
 async function applyCameraConstraint(c: Record<string, unknown>) {
   try {
@@ -601,6 +703,7 @@ function analyze() {
   const gray = toGray(probeCtx.getImageData(0, 0, probe.width, probe.height).data);
   const r = detector.push(gray, performance.now());
   tuner.observe(r.changed);
+  if (analyzedFrames % 5 === 0 && !sharpRow.hidden && prefs.view !== "none" && layout === "normal") measureSharpness();
   if (r.action !== "idle") lastActiveAt = performance.now();
   if (shouldAutoStop({ lastActiveAt, now: performance.now(), afterMin: prefs.idleStopMin })) {
     stopCamera();
@@ -614,6 +717,18 @@ function analyze() {
   if (r.action === "send") void translate({ image: captureRoi() });
 }
 
+/** Rate how sharp the box looks right now, so the lens, zoom and distance can be tuned by eye. */
+function measureSharpness() {
+  const { sx, sy, sw, sh } = cropRect(video.videoWidth, video.videoHeight, roi);
+  sharpProbe.width = 256;
+  sharpProbe.height = Math.max(8, Math.round((256 * sh) / sw));
+  sharpCtx.drawImage(video, sx, sy, sw, sh, 0, 0, sharpProbe.width, sharpProbe.height);
+  const gray = toGray(sharpCtx.getImageData(0, 0, sharpProbe.width, sharpProbe.height).data);
+  const { percent } = sharpTracker.push(sharpness(gray, sharpProbe.width, sharpProbe.height));
+  meterSharp.value = percent;
+  outSharp.textContent = `${percent}%`;
+}
+
 function captureRoi(): { mimeType: string; data: string } {
   const { sx, sy, sw, sh } = cropRect(video.videoWidth, video.videoHeight, roi);
   const { maxWidth, quality } = CAPTURE[mode];
@@ -621,7 +736,9 @@ function captureRoi(): { mimeType: string; data: string } {
   capture.width = width;
   capture.height = height;
   captureCtx.drawImage(video, sx, sy, sw, sh, 0, 0, width, height);
-  const data = capture.toDataURL("image/jpeg", quality).split(",")[1] ?? "";
+  const url = capture.toDataURL("image/jpeg", quality);
+  if (!sharpRow.hidden) sentPreview.src = url; // exactly what the model gets
+  const data = url.split(",")[1] ?? "";
   return { mimeType: "image/jpeg", data };
 }
 
