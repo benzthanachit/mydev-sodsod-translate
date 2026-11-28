@@ -46,7 +46,7 @@ export interface StabilityResult {
 export class StabilityDetector {
   private prev?: Uint8Array;
   private lastSent?: Uint8Array;
-  private lastChangeAt = 0;
+  private lastChangeAt_ = 0;
   private pending = false;
 
     private o: StabilityOptions;
@@ -64,18 +64,18 @@ export class StabilityDetector {
     let changed = 0;
     if (!this.prev) {
       this.pending = true;
-      this.lastChangeAt = nowMs;
+      this.lastChangeAt_ = nowMs;
     } else {
       changed = changedFraction(frame, this.prev, this.o.pixelDelta);
       if (changed > this.o.changeThreshold) {
         this.pending = true;
-        this.lastChangeAt = nowMs;
+        this.lastChangeAt_ = nowMs;
       }
     }
     this.prev = frame.slice();
 
     if (!this.pending) return { action: "idle", changed };
-    if (nowMs - this.lastChangeAt < this.o.stableMs) return { action: "wait", changed };
+    if (nowMs - this.lastChangeAt_ < this.o.stableMs) return { action: "wait", changed };
 
     this.pending = false;
     if (!this.lastSent || changedFraction(frame, this.lastSent, this.o.pixelDelta) > this.o.sendThreshold) {
@@ -83,6 +83,17 @@ export class StabilityDetector {
       return { action: "send", changed };
     }
     return { action: "idle", changed };
+  }
+
+  /** Treat the current picture as not yet sent: the next still moment sends it (used when a send had to be thrown away). */
+  rearm(): void {
+    this.pending = true;
+    this.lastSent = undefined;
+  }
+
+  /** When the picture last changed by more than the threshold (0 if never). */
+  lastChangeAt(): number {
+    return this.lastChangeAt_;
   }
 
   /** Forget everything: the next steady frame is sent even if nothing changed. */

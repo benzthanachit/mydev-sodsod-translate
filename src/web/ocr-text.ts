@@ -36,3 +36,31 @@ export function isSameBox(previous: string | undefined, next: string): boolean {
   if (Math.max(x.length, y.length) < MIN_LENGTH_FOR_FUZZY) return false;
   return similarity(x, y) >= SAME_BOX_SIMILARITY;
 }
+
+const GROWTH_MIN_EXTRA = 3;
+const GROWTH_PREFIX_SIMILARITY = 0.9;
+
+/** Is `next` the earlier reading plus more text (the box is still typing out)? Forgives OCR wobble in the shared part. */
+export function isGrowth(previous: string | undefined, next: string): boolean {
+  if (previous === undefined) return false;
+  const x = normalize(previous);
+  const y = normalize(next);
+  if (x.length < GROWTH_MIN_EXTRA || y.length - x.length < GROWTH_MIN_EXTRA) return false;
+  return similarity(x, y.slice(0, x.length)) >= GROWTH_PREFIX_SIMILARITY;
+}
+
+const CONFIRM_SIMILARITY = 0.97;
+
+/** Two readings agree closely enough to say the text has stopped changing (stricter than isSameBox). */
+export function isConfirmed(previous: string | undefined, next: string): boolean {
+  if (previous === undefined) return false;
+  const x = normalize(previous);
+  const y = normalize(next);
+  if (x === y) return true;
+  return Math.abs(x.length - y.length) <= 2 && similarity(x, y) >= CONFIRM_SIMILARITY;
+}
+
+/** Ends like a finished sentence (., !, ?, an ellipsis or a closing quote or bracket). */
+export function looksComplete(text: string): boolean {
+  return /[.!?…"”')\]]\s*$/.test(text.trim());
+}

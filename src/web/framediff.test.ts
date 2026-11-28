@@ -148,3 +148,34 @@ describe("StabilityDetector.configure", () => {
     expect(d.push(b, 400).action).toBe("send"); // 300ms still: enough under the new setting
   });
 });
+
+describe("StabilityDetector.lastChangeAt", () => {
+  it("is when the picture last changed by more than the threshold, so a slow reading can tell if it moved meanwhile", () => {
+    const d = new StabilityDetector({ changeThreshold: 0.01, sendThreshold: 0.02, stableMs: 300, pixelDelta: 10 });
+    const a = new Uint8Array(100).fill(0);
+    const b = new Uint8Array(100).fill(200);
+    d.push(a, 0);
+    d.push(b, 100); // moved
+    d.push(b, 200);
+    d.push(b, 450);
+    expect(d.lastChangeAt()).toBe(100);
+    d.push(a, 500); // moved again
+    expect(d.lastChangeAt()).toBe(500);
+  });
+
+  it("is zero before anything has been seen", () => {
+    expect(new StabilityDetector({ changeThreshold: 0.01, sendThreshold: 0.02, stableMs: 300, pixelDelta: 10 }).lastChangeAt()).toBe(0);
+  });
+});
+
+describe("StabilityDetector.rearm", () => {
+  it("makes the next still moment send again, even if the picture looks like the last one sent", () => {
+    const d = new StabilityDetector({ changeThreshold: 0.01, sendThreshold: 0.5, stableMs: 100, pixelDelta: 10 });
+    const a = new Uint8Array(100).fill(0);
+    expect(d.push(a, 0).action).toBe("wait");
+    expect(d.push(a, 200).action).toBe("send");
+    expect(d.push(a, 400).action).toBe("idle"); // same as what was sent
+    d.rearm();
+    expect(d.push(a, 500).action).toBe("send");
+  });
+});

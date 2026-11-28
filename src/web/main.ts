@@ -13,7 +13,8 @@ import { formatVersion, isStale } from "./version";
 import { backLenses, lensConstraints, type Lens } from "./lens";
 import { SharpnessTracker, sharpness } from "./sharpness";
 import { AgentHealth, readViaAgent } from "./ocr-client";
-import { isSameBox } from "./ocr-text";
+import { isConfirmed, isGrowth, isSameBox, looksComplete } from "./ocr-text";
+import { Ema, ocrLeadStableMs } from "./ocr-lead";
 import { splitSpeaker } from "./speaker";
 import { QUALITY_LABEL, cameraConstraints, type CameraQuality } from "./camera-quality";
 import { IDLE_STOP_CHOICES } from "./prefs";
@@ -172,9 +173,16 @@ let torchOn = false;
 /** The owner's Mac, when it is online: it reads the text so only text needs to go to the model. */
 let ocrAgent: { url: string; token: string } | undefined;
 const agentHealth = new AgentHealth();
+/** How long a read on the Mac takes (including capture and the network), so it can be hidden inside the wait for stillness. */
+const ocrEma = new Ema(0.3);
 /** The text of the last box that was translated, to skip a box the camera sends twice. */
 let lastOcrText: string | undefined;
 let ocrSkips = 0;
+/** The previous reading of the box currently on screen, to notice text that is still typing out. */
+let lastRead: { text: string; at: number } | undefined;
+let readsThisBox = 0;
+/** Give up waiting for a box to settle after this many readings (about 3 seconds) and translate what is there. */
+const MAX_READS_PER_BOX = 10;
 let lastOcrMs: number | undefined;
 let frameSeq = 0;
 /** Which rear camera (lens) to use; empty = the browser's default rear camera. */
@@ -214,11 +222,20 @@ function makeDetector(): StabilityDetector {
 }
 let detector = makeDetector();
 
+function agentUsable(): boolean {
+  return prefs.macOcr && ocrAgent !== undefined && agentHealth.shouldTry(performance.now());
+}
+
+/** With the Mac reading, start reading earlier by about the read time: it doubles as the wait for stillness. */
+function effectiveStableMs(): number {
+  return agentUsable() ? ocrLeadStableMs(stableMs, ocrEma.value) : stableMs;
+}
+
 function detectorSettings() {
   return {
     changeThreshold: sensitivity / 100,
     sendThreshold: Math.max(0.02, (sensitivity / 100) * 4),
-    stableMs,
+    stableMs: effectiveStableMs(),
   };
 }
 
@@ -725,6 +742,7 @@ function analyze() {
     return;
   }
   if (++analyzedFrames % 20 === 0) syncTuned();
+  if (analyzedFrames % 10 === 0) detector.configure({ stableMs: effectiveStableMs() });
   if (!inFlight && performance.now() >= holdStageUntil) {
     setStage(detectorStage(r.action), `${STAGES[detectorStage(r.action)].label} · เปลี่ยน ${(r.changed * 100).toFixed(2)}%`);
   }
@@ -787,13 +805,21 @@ function showAgentStatus() {
 async function translateFrame(manual = false) {
   const seq = ++frameSeq;
   if (prefs.macOcr && ocrAgent && agentHealth.shouldTry(performance.now())) {
+    const startedAt = performance.now();
     const blob = await captureBlob();
     if (seq !== frameSeq) return; // a newer frame has taken over
     if (blob) {
       try {
         const r = await readViaAgent({ url: ocrAgent.url, token: ocrAgent.token, image: blob });
         agentHealth.succeeded();
+        ocrEma.push(performance.now() - startedAt);
         if (seq !== frameSeq) return;
+        // The read started before the picture had been still for the full wait; if it moved meanwhile, drop this
+        // reading and let the detector send again once it settles.
+        if (!manual && detector.lastChangeAt() > startedAt) {
+          detector.rearm();
+          return;
+        }
         lastOcrMs = r.ms;
         if (!sharpRow.hidden) {
           const old = sentPreview.src;
@@ -811,6 +837,23 @@ async function translateFrame(manual = false) {
           setStage("dup", `ข้าม: กล่องเดิม (ไม่เสียเงิน ${ocrSkips} ครั้ง)`, 1500);
           return;
         }
+        // Text that is still typing out (it grew since the last reading), or that stops mid-sentence and has
+        // not yet been read twice the same, is not ready: look again shortly instead of paying for a half line.
+        if (!manual && mode === "dialogue") {
+          const now = performance.now();
+          const earlier = lastRead && now - lastRead.at < 3000 ? lastRead.text : undefined;
+          lastRead = { text, at: now };
+          const typing = isGrowth(earlier, text);
+          const unsettled = !isConfirmed(earlier, text) && !looksComplete(text);
+          if ((typing || unsettled) && readsThisBox < MAX_READS_PER_BOX) {
+            readsThisBox += 1;
+            detector.rearm();
+            setStage("waiting", "ข้อความกำลังพิมพ์… รออ่านซ้ำ", 600);
+            return;
+          }
+        }
+        readsThisBox = 0;
+        lastRead = undefined;
         await translate({ text, speaker, fromOcr: true });
         return;
       } catch {
@@ -1039,6 +1082,8 @@ btnReset.addEventListener("click", async () => {
   forceReset = true;
   lastDialogueEn = undefined;
   lastOcrText = undefined;
+  lastRead = undefined;
+  readsThisBox = 0;
   detector.reset();
   speakerEl.textContent = "";
   thEl.textContent = "เริ่มบทสนทนาใหม่";
